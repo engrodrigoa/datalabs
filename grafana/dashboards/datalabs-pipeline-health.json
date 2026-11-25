@@ -1,7 +1,7 @@
 {
   "uid": "datalabs-pipeline-health",
   "title": "DataLabs · Pipeline Health",
-  "description": "Is the data platform healthy? Step runs, data health checks, dbt/Elementary tests, Airflow runs and error logs. The RAG has its own board (RAG LC 214).",
+  "description": "Is the data platform healthy? Step runs, data health checks, dbt/Elementary tests, Airflow runs and error logs. The RAG and the RTC reference have their own boards.",
   "tags": [
     "datalabs",
     "observability",
@@ -46,6 +46,12 @@
       "title": "RAG LC 214",
       "type": "link",
       "url": "/d/datalabs-rag-lc214",
+      "icon": "dashboard"
+    },
+    {
+      "title": "RTC (tabelas oficiais)",
+      "type": "link",
+      "url": "/d/datalabs-rtc",
       "icon": "dashboard"
     },
     {

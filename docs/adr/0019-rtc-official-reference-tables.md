@@ -1,6 +1,6 @@
 # ADR 0019 — Official CST / cClassTrib / NCM tables from the Receita Federal tax calculator, and NF-e adherence
 
-**Status:** accepted, amended 2026-11-18 (contract v2; star dimension, below) (`pipelines/rtc/`, `dag_rtc_ref`, schema `ref_rtc` + `ctrl.rtc_carga` in
+**Status:** accepted, amended 2026-11-18 (contract v2; star dimension) and 2026-11-24 (time of a version, RTC board; below) (`pipelines/rtc/`, `dag_rtc_ref`, schema `ref_rtc` + `ctrl.rtc_carga` in
 `infra/postgres/init/sql/08_rtc.sql`, dbt tag `rtc`, checks `rtc_*`).
 
 **Context.** The NF-e domain classified items with a 3-row seed (`nfe_ref_classtrib.csv`, "simplified descriptions,
@@ -155,3 +155,72 @@ Max |declared − official| CBS among adherent items: 0.00 p.p. Upgrade v1 → v
 **Result.** 164 rows, `sk_tributacao` unique; fact items by treatment: integral 11,689, reduced 60% 6,439, deferral
 3,847, 63 without dimension (= the injected `cclasstrib_incoerente`, e.g. CST 000 with 200038). Empty-reference path:
 0 rows, build green.
+
+## Amendment 3 (2026-11-24) — the time of a version: freshness, validity, backfill, the RTC board
+
+**Context.** The reference had row counts per version (`ctrl.rtc_carga`) and nothing about time. Three questions had
+no answer: *how old is the table we use* (`rtc_reference_age_days` read `MAX(built_at)`, our build time: a rebuild
+— `--force`, a contract bump, a fresh clone — reset it; right after a rebuild it read 0.007 days for a version the
+mirror published 5 days before), *is anyone still asking the source* (a paused `dag_rtc_ref` would take 45 days to
+show), and *what do the dates inside the data say* (validity, the Receita's own change log). The lab had also seen
+one release only, so a version history could not be shown or tested.
+
+**Measured (2026-11-24, both releases of the mirror replayed).**
+
+| | 1.6.1 (`150cccbe414d`) | 1.7.2 (`f1eebd7ce315`) |
+|---|---|---|
+| Mirror commit | 2026-10-22 19:31 -03 | 2026-11-19 20:05 -03 |
+| CHANGELOG entry for the release | none (its CHANGELOG stops at 1.6.0) | 2026-11-18 |
+| Scripts / rows | 61 / 4,266 | 75 / 4,356 |
+| `VERSAO_BASE_DADO` | 59 changes (V0001-V0059) | 73 (V0060-V0073 new; dates not in version order: V0066 2026-10-28, V0067 2026-09-23) |
+| Latest `CLTR_DATA_ATUALIZACAO` | 2026-06-22 | 2026-10-08 (the whole table re-stamped 10-01 and 10-08) |
+| Validity spans (table × start × end) | 30 | 29 |
+| cClassTrib | 193 = 161 open from 2026-01-01 + 29 from 2027-01-01 + 3 with end = start | 202 = 170 + 29 + 3 |
+
+1.6.1 → 1.7.2: cClassTrib, its legal basis and treatment +9; `PERCENTUAL_REDUCAO` +27; `TIPO_DFE_CLASSIFICACAO`
++14; `EXCECAO_NCM_APLICAVEL` −1 (a one-day exception removed); `CLASSIFICACAO_TRIBUTARIA` and `TIPO_DFE` change
+columns (schema drift: recreated in either direction). The 3 classifications with end = start (220001-220003,
+2026-01-01) were withdrawn before taking effect; the adherence join is inclusive, so an item issued on 2026-01-01
+still finds them "vigente". On 1.7.2, 7 CSTs, the IS tax, 391 NCM rules and 29 cClassTrib start on 2027-01-01.
+
+**Decisions.**
+
+1. **Freshness from the source, not from us.** rtc01 records the mirror's commit date (`git log -1` in the checkout;
+   only a checkout with its own `.git`, never an enclosing repository) and the CHANGELOG date of the release when it
+   has one; both go to the build report, the manifest entry and `ctrl.rtc_carga` (`source_committed_at`,
+   `release_date`). `rtc_reference_age_days` = days since `COALESCE(source_committed_at, built_at)` of the version
+   in use (built_at only for versions loaded before this amendment). Two ages, two questions: the table's age
+   (warn > 45 days) and the watch's age, `rtc_source_watch_freshness` (last `fetch_source` that finished success or
+   skipped; warn 30 h, cap 54 h — same pattern as `lc214_source_watch_freshness`).
+2. **The dates of the data, recorded at load.** rtc02 writes, in the load's transaction, `latest_row_update`
+   (`MAX(*_DATA_ATUALIZACAO)`), `ctrl.rtc_carga_vigencia` (rows per table × start × end of validity, grouped by day,
+   columns found by suffix so a new table with validity is profiled with no code change) and
+   `ctrl.rtc_carga_migracao` (the `VERSAO_BASE_DADO` each version carried; per version, not "first seen", so a
+   backfill or a reload never re-attributes a change). Both child tables cascade from `ctrl.rtc_carga`. Views
+   `obs.v_rtc_carga` (in use, previous load, total rows), `obs.v_rtc_carga_tabela` (rows per table vs. the previous
+   load) and `obs.v_rtc_vigencia` (validity of the version in use, evaluated TODAY: a 2027 row becomes "in force" on
+   that day with no new load). Checks `rtc_reference_profile_recorded` (the version in use has its profile: a
+   version loaded before this amendment reads 0 until reloaded) and `rtc_cclasstrib_one_day_validity` (≤ 3, the
+   baseline above).
+3. **Skip rule: the version IN USE, not "a version ever loaded".** rtc02 loads unless the manifest's current version
+   is the latest row of `ctrl.rtc_carga`; a version loaded again replaces its row (event `version_reloaded`). Without
+   it, the head would be skipped after a backfill (it was loaded before) and `ref_rtc` would stay on the old table.
+4. **Backfill of an older release.** rtc01 `--sha <40 hex>` (DAG param `source_sha`, pattern-validated; `make
+   rtc-backfill SHA=...`) builds that commit and makes it current; the next normal run moves forward to the head. A
+   backfill run goes through load, bridge, dbt and checks, but does NOT publish `datalabs://gold/rtc`
+   (`not_backfill`, a ShortCircuitOperator with `ignore_downstream_trigger_rules=False`: only `publish_rtc` is
+   skipped, `end` keeps its rule). Explaining the old table would regenerate the explanations twice (old facts, then
+   the head's again).
+5. **RTC board** (`datalabs-rtc`, 5 rows by lane: freshness [observability], versions and collections, size [data],
+   validity, tests/checks/execution [quality]). It reads only DDL objects (`obs.v_rtc_*`, `ctrl.rtc_*`, `audit.*`,
+   `elementary.*`) and the Postgres catalog (`pg_class` + `pg_stat_user_tables` + `pg_total_relation_size` for the
+   size of every RTC relation, whoever created it), never `ref_rtc` or the RTC dbt models: it works on a fresh clone
+   and in the CI dashboard SQL test, where the RTC pipeline does not run. dbt tests are selected by the domain tag
+   (tests inherit their model's tags: 35 on 1.7.2).
+
+**Result (local Postgres 16 + pgvector, dbt + Elementary, NF-e batch of the CI; Airflow 3.3.2 `dag.test`).**
+Backfill 1.6.1 then head: 2 rows in `ctrl.rtc_carga`, age 33.1 → 5.1 days, 30/29 spans, 59/73 changes, 14 changes
+attributed to 1.7.2; dbt `tag:rtc` 46 pass + 2 warn on both versions; checks green (one-day validity = 3). Backfill
+again, then head: `version_reloaded` both ways, still 2 rows. DAG: backfill run `publish_rtc` skipped, head run
+success. Second head run: fetch, load and bridge exit 99. Upgrade path (a version loaded before the amendment):
+`rtc_reference_profile_recorded` warns until a `force` run. 37 board queries pass as `grafana_ro`.

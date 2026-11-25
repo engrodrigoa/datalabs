@@ -3,10 +3,19 @@
 Step 2 of the RTC reference pipeline (ADR 0019).
 
 What it does
-    Reads the manifest's current version; if ctrl.rtc_carga already has that sha -> exit 99 (SKIPPED).
-    Otherwise downloads the database to a temporary file and, in ONE transaction, replaces the content of every
-    ref_rtc table (flyway_replay.EXPORT_TABLES) and records the version in ctrl.rtc_carga. Readers see the old
-    version or the new one, never a mix: the dbt models of the same run read a consistent set of tables.
+    Reads the manifest's current version; if it is already the version IN USE (the latest row of ctrl.rtc_carga)
+    -> exit 99 (SKIPPED). Otherwise downloads the database to a temporary file and, in ONE transaction, replaces the
+    content of every ref_rtc table (flyway_replay.EXPORT_TABLES) and records the version in ctrl.rtc_carga. Readers
+    see the old version or the new one, never a mix: the dbt models of the same run read a consistent set of tables.
+
+    "In use", not "ever loaded": after a backfill of an older release (rtc01 --sha) the head must load again,
+    although ctrl.rtc_carga has seen it. A version loaded again replaces its previous row (one row per version).
+
+What a version records besides its rows (ADR 0019, amendment 3), same transaction
+    ctrl.rtc_carga         source_committed_at / release_date (from rtc01), latest_row_update (*_DATA_ATUALIZACAO)
+    ctrl.rtc_carga_vigencia   rows per (table, start, end of validity): the dates of the data itself
+    ctrl.rtc_carga_migracao   the Receita's own change log (VERSAO_BASE_DADO): version, date, description
+    The RTC board and its checks read these DDL tables, never ref_rtc, so they work on a fresh clone too.
 
 Raw on purpose
     Columns keep the source names (lowercase) and the source values: dates as text, flags as 0/1. Typing,
@@ -37,6 +46,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")
 from pipelines.commons.logger import get_logger, log_event  # noqa: E402
 from pipelines.observability import current_step  # noqa: E402
 from pipelines.rag.lc214.lake import Lake, LakeError, lake_from_env  # noqa: E402
+from pipelines.rtc import flyway_replay as fr  # noqa: E402
 from pipelines.rtc.flyway_replay import EXPORT_TABLES  # noqa: E402
 from pipelines.rtc.rtc01_fetch import k_manifest  # noqa: E402
 
@@ -88,6 +98,11 @@ def create_sql(table: str, cols: list[tuple[str, str]]) -> str:
     return f'CREATE TABLE {SCHEMA}."{table.lower()}" ({body})'
 
 
+def should_load(in_use: tuple[str, int] | None, sha: str, contract_version: int, force: bool = False) -> bool:
+    """Load unless the manifest's current version is already the one in use (and no --force)."""
+    return force or in_use != (sha, contract_version)
+
+
 # --------------------------------------------------------------------------- the step
 def current_columns(cur, table: str) -> list[tuple[str, str]] | None:
     cur.execute("""
@@ -131,22 +146,36 @@ def load(conn, db_path: str, entry: dict, report: dict | None, step_run_id: str 
             mismatched = {t: (counts[t], expected[t]) for t in counts if t in expected and expected[t] != counts[t]}
             if mismatched:
                 raise LoadError("load_count_mismatch", f"rows loaded != rows built: {mismatched}")
+            spans, changes = fr.validity_spans(src), fr.migrations(src)
             cur.execute("""
                 INSERT INTO ctrl.rtc_carga (sha, contract_version, release, database_version, source_repo, built_at,
-                                            row_counts, schema_changes, step_run_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s)""",
+                                            row_counts, schema_changes, step_run_id, source_committed_at,
+                                            release_date, latest_row_update)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s)
+                RETURNING carga_id""",
                         (entry["sha"], entry.get("contract_version", 1), entry.get("release"),
                          entry.get("database_version"), (report or {}).get("repo", "?"), entry.get("built_at"),
-                         json.dumps(counts), json.dumps(recreated), step_run_id))
+                         json.dumps(counts), json.dumps(recreated), step_run_id, entry.get("source_committed_at"),
+                         entry.get("release_date"), fr.latest_row_update(src)))
+            carga_id = cur.fetchone()[0]
+            cur.executemany("""
+                INSERT INTO ctrl.rtc_carga_vigencia (carga_id, table_name, valid_from, valid_to, row_count)
+                VALUES (%s, %s, %s, %s, %s)""", [(carga_id, *s) for s in spans])
+            cur.executemany("""
+                INSERT INTO ctrl.rtc_carga_migracao (carga_id, version, applied_on, description)
+                VALUES (%s, %s, %s, %s)""", [(carga_id, *m) for m in changes])
     finally:
         src.close()
-    return {"row_counts": counts, "recreated": recreated}
+    return {"row_counts": counts, "recreated": recreated, "carga_id": carga_id, "validity_spans": len(spans),
+            "migrations": len(changes)}
 
 
-def already_loaded(conn, sha: str, contract_version: int) -> bool:
+def version_in_use(conn) -> tuple[str, int] | None:
+    """(sha, contract_version) of the latest version loaded: the one ref_rtc holds now."""
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM ctrl.rtc_carga WHERE sha = %s AND contract_version = %s", (sha, contract_version))
-        return cur.fetchone() is not None
+        cur.execute("SELECT sha, contract_version FROM ctrl.rtc_carga ORDER BY loaded_at DESC, carga_id DESC LIMIT 1")
+        row = cur.fetchone()
+    return (row[0], row[1]) if row else None
 
 
 def run(lake: Lake, conn, *, force: bool = False) -> int:
@@ -156,13 +185,17 @@ def run(lake: Lake, conn, *, force: bool = False) -> int:
         raise LoadError("nothing_landed", "landing/rtc/manifest.json has no current version: run rtc01_fetch first")
     sha, contract = current["sha"], current.get("contract_version", 1)
     step.label(source_sha=sha[:12], release=current.get("release") or "?", contract_version=str(contract))
-    if already_loaded(conn, sha, contract) and not force:
+    if not should_load(version_in_use(conn), sha, contract, force):
         log_event(logger, "version_already_loaded", f"{sha[:12]} ({current.get('release')}, contract v{contract}) "
                   "is already in ref_rtc", sha=sha)
         return EXIT_SKIPPED
-    if force:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM ctrl.rtc_carga WHERE sha = %s AND contract_version = %s", (sha, contract))
+    with conn.cursor() as cur:
+        # one row per version: a version loaded again (--force, or the head after a backfill) replaces its row;
+        # its validity and change-log rows go with it (ON DELETE CASCADE). Same transaction as the load.
+        cur.execute("DELETE FROM ctrl.rtc_carga WHERE sha = %s AND contract_version = %s", (sha, contract))
+        if cur.rowcount and not force:
+            log_event(logger, "version_reloaded", f"{sha[:12]} ({current.get('release')}) was loaded before and is "
+                      "current again (after a backfill): loading it again", sha=sha)
 
     report = lake.get_json(current["db"].rsplit("/", 1)[0] + "/build_report.json", None)
     with tempfile.TemporaryDirectory(prefix="rtc02_") as tmp:
@@ -178,11 +211,13 @@ def run(lake: Lake, conn, *, force: bool = False) -> int:
 
     rows = sum(out["row_counts"].values())
     step.add(rows_out=rows)
+    step.set(validity_spans=out["validity_spans"], migrations=out["migrations"])
     step.label(entity=",".join(t.lower() for t in out["row_counts"]))
     log_event(logger, "version_loaded",
               f"{current.get('release')} ({current.get('database_version')}, {sha[:12]}) -> {SCHEMA}: "
-              f"{len(out['row_counts'])} tables, {rows} rows, {len(out['recreated'])} recreated",
-              sha=sha, row_counts=out["row_counts"], recreated=out["recreated"])
+              f"{len(out['row_counts'])} tables, {rows} rows, {len(out['recreated'])} recreated; "
+              f"{out['validity_spans']} validity spans, {out['migrations']} source changes recorded",
+              sha=sha, row_counts=out["row_counts"], recreated=out["recreated"], carga_id=out["carga_id"])
     return EXIT_OK
 
 

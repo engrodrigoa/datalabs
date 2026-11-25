@@ -312,11 +312,59 @@ checks:
     dataset: ctrl.rtc_carga
     type: threshold
     severity: warn
-    # days since the version in use was built. The Receita releases every 2-4 weeks (internal changelog,
-    # 1.5.0 -> 1.6.0 in 35 days); 45 days without a new sha means the mirror stopped following, or our source
-    # check is not seeing it. This is the measurement of the mirror's real cadence (ADR 0019, open question).
-    query: SELECT COALESCE(EXTRACT(EPOCH FROM now() - MAX(built_at)) / 86400, 9999) FROM ctrl.rtc_carga
+    # days since the MIRROR published the version in use (its commit date; built_at for versions loaded before
+    # amendment 3). The Receita releases every 2-4 weeks (internal changelog, 1.5.0 -> 1.6.0 in 35 days; the mirror:
+    # 1.6.1 on 2026-10-22, 1.7.2 on 2026-11-19); 45 days without a new sha means the mirror stopped following, or
+    # our source check is not seeing it. Not MAX(built_at): a rebuild (--force, contract bump, fresh clone) would
+    # reset the age of a table that did not change.
+    query: >
+      SELECT COALESCE((SELECT EXTRACT(EPOCH FROM now() - COALESCE(source_committed_at, built_at)) / 86400
+                       FROM ctrl.rtc_carga ORDER BY loaded_at DESC, carga_id DESC LIMIT 1), 9999)
     max: 45
+
+  - name: rtc_source_watch_freshness
+    pipeline: rtc
+    dataset: audit.pipeline_step_runs
+    type: freshness
+    severity: warn
+    # is anyone still asking the source? success = new version, skipped = checked and unchanged: both prove the
+    # watch is alive. rtc_reference_age_days alone would take 45 days to notice a paused or broken dag_rtc_ref.
+    query: >
+      SELECT MAX(finished_at) FROM audit.pipeline_step_runs
+      WHERE pipeline = 'rtc' AND step = 'fetch_source' AND status IN ('success', 'skipped')
+    warn_after_hours: 30      # daily DAG (06:20): one missed run
+    error_after_hours: 54     # two missed runs (severity warn caps it: alert, not red)
+
+  - name: rtc_reference_profile_recorded
+    pipeline: rtc
+    dataset: ctrl.rtc_carga_vigencia
+    type: threshold
+    severity: warn
+    # validity spans recorded for the version in use (rtc02, ADR 0019 amendment 3). 0 = loaded before the
+    # profile existed (run dag_rtc_ref with force) or rtc02 stopped writing it: the RTC board's validity row and
+    # rtc_cclasstrib_one_day_validity would read nothing and look fine. 1 when nothing is loaded yet
+    # (rtc_reference_loaded already says so).
+    query: >
+      SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM ctrl.rtc_carga) THEN 1
+                  ELSE (SELECT COUNT(*) FROM ctrl.rtc_carga_vigencia
+                        WHERE carga_id = (SELECT carga_id FROM ctrl.rtc_carga
+                                          ORDER BY loaded_at DESC, carga_id DESC LIMIT 1)) END
+    min: 1
+
+  - name: rtc_cclasstrib_one_day_validity
+    pipeline: rtc
+    dataset: ctrl.rtc_carga_vigencia
+    type: threshold
+    severity: warn
+    # official cClassTrib whose validity ends on or before the day it starts: withdrawn before taking effect. The
+    # adherence join is inclusive (dt_emissao BETWEEN start AND end), so an item issued on that very day is still
+    # "vigente". Measured 2026-11-24, releases 1.6.1 and 1.7.2: 3 (220001-220003, 2026-01-01 -> 2026-01-01); a 4th
+    # warns: the Receita withdrew another classification this way.
+    query: >
+      SELECT COALESCE(SUM(row_count), 0) FROM ctrl.rtc_carga_vigencia
+      WHERE table_name = 'CLASSIFICACAO_TRIBUTARIA' AND valid_to <= valid_from
+        AND carga_id = (SELECT carga_id FROM ctrl.rtc_carga ORDER BY loaded_at DESC, carga_id DESC LIMIT 1)
+    max: 3
 
   - name: rtc_serving_parity
     pipeline: rtc

@@ -107,7 +107,9 @@ def sql_target(sql: str, ds=DW, fmt="table", ref="A") -> dict:
 NULL_NEUTRAL = [{"type": "special", "options": {"match": "null", "result": {"text": "–", "color": NEUTRAL}}}]
 
 
-def stat(title, sql, ds=DW, unit="none", thresholds=None, desc="", decimals=None, mappings=None, color_mode="background"):
+def stat(title, sql, ds=DW, unit="none", thresholds=None, desc="", decimals=None, mappings=None, color_mode="background",
+         text_value=False):
+    """text_value: the query returns a string (a version, a date as DD/MM/YYYY); the default reducer reads numbers only."""
     steps = thresholds or [{"color": NEUTRAL, "value": None}]
     defaults = {"unit": unit, "thresholds": {"mode": "absolute", "steps": steps}, "color": {"mode": "thresholds"},
                 "mappings": mappings or [], "noValue": "–"}
@@ -117,7 +119,8 @@ def stat(title, sql, ds=DW, unit="none", thresholds=None, desc="", decimals=None
             "targets": [sql_target(sql, ds)],
             "fieldConfig": {"defaults": defaults, "overrides": []},
             "options": {"colorMode": color_mode, "graphMode": "none", "justifyMode": "center", "textMode": "value",
-                        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "/.*/" if text_value else "",
+                                          "values": False},
                         "orientation": "auto", "wideLayout": True, "showPercentChange": False}}
 
 
@@ -199,10 +202,11 @@ ZERO_GOOD_WARN = [{"color": GOOD, "value": None}, {"color": WARN, "value": 1}]
 def pipeline_health() -> Board:
     b = Board("datalabs-pipeline-health", "DataLabs · Pipeline Health",
               "Is the data platform healthy? Step runs, data health checks, dbt/Elementary tests, Airflow runs and "
-              "error logs. The RAG has its own board (RAG LC 214).",
+              "error logs. The RAG and the RTC reference have their own boards.",
               ["datalabs", "observability", "data-quality"])
     b.links = [{"title": "Airflow platform", "type": "link", "url": "/d/datalabs-airflow-platform", "icon": "dashboard"},
                {"title": "RAG LC 214", "type": "link", "url": "/d/datalabs-rag-lc214", "icon": "dashboard"},
+               {"title": "RTC (tabelas oficiais)", "type": "link", "url": "/d/datalabs-rtc", "icon": "dashboard"},
                {"title": "Logs explorer", "type": "link", "url": "/d/datalabs-logs", "icon": "doc"},
                {"title": "Airflow UI", "type": "link", "url": "http://localhost:8080", "targetBlank": True, "icon": "external link"}]
     b.templating = [{
@@ -493,7 +497,8 @@ def nfe_fiscal() -> Board:
               "Pipeline de NF-e da reforma tributária: lotes (ctrl.nfe_lote), qualidade (dbt/Elementary, dq_nfe) "
               "e desempenho fiscal da camada gold. Dados 100% sintéticos.",
               ["datalabs", "nfe", "dbt", "fiscal"], refresh="1m", time_from="now-1y")
-    b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"}]
+    b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"},
+               {"title": "RTC (tabelas oficiais)", "type": "link", "url": "/d/datalabs-rtc", "icon": "dashboard"}]
 
     # ------------------------------------------------------------- operação
     b.row("Operação — lotes (ctrl.nfe_lote · obs.v_nfe_lote)")
@@ -1148,6 +1153,309 @@ def rag_lc214() -> Board:
     return b
 
 
+# =====================================================================================================
+# 7) RTC — official cClassTrib/NCM tables of the Receita calculator (ADR 0019, amendment 3)
+# =====================================================================================================
+# Reads only DDL objects (obs.v_rtc_*, ctrl.rtc_*, audit.*, elementary.*) and the Postgres catalog: never ref_rtc
+# (created by rtc02) nor the RTC dbt models, so every panel works on a fresh clone and in the CI SQL test.
+RTC_IN_USE = "SELECT carga_id FROM obs.v_rtc_carga WHERE in_use"
+RTC_CCLASSTRIB = "table_name = 'CLASSIFICACAO_TRIBUTARIA'"
+# dbt tests inherit the tags of their model: the domain tag rtc selects all of them (35 on table 1.7.2)
+RTC_TESTS = "(tags ILIKE '%\"rtc\"%' OR test_unique_id ILIKE '%rtc%')"
+RTC_CHECKS = "pipeline IN ('rtc', 'rtc_explain')"
+RTC_FETCH = "pipeline = 'rtc' AND step = 'fetch_source'"
+RTC_STEPS = "(pipeline = 'rtc' OR (pipeline = 'obs' AND step IN ('health_checks_rtc', 'health_checks_rtc_explain')))"
+HOUR_S = 3600
+
+
+def day_text(expr: str) -> str:
+    """A date as text: a stat with a date unit shifts a midnight to the previous day in a browser west of UTC."""
+    return f"to_char({expr}, 'DD/MM/YYYY')"
+
+
+def rtc_referencia() -> Board:
+    b = Board("datalabs-rtc", "DataLabs · RTC (tabelas oficiais)",
+              "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019): frescor da versão em uso e "
+              "da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência dos dados, testes e checks. "
+              "Lê só objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o catálogo do Postgres.",
+              ["datalabs", "rtc", "nfe", "observability", "data-quality"], refresh="5m", time_from="now-90d")
+    b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"},
+               {"title": "NF-e (IBS/CBS)", "type": "link", "url": "/d/datalabs-nfe", "icon": "dashboard"},
+               {"title": "Logs explorer", "type": "link", "url": "/d/datalabs-logs", "icon": "doc"},
+               {"title": "Airflow · dag_rtc_ref", "type": "link", "url": "http://localhost:8080/dags/dag_rtc_ref",
+                "targetBlank": True, "icon": "external link"},
+               {"title": "Fonte: calculadora-rtc-regime-regular", "type": "link", "targetBlank": True,
+                "url": "https://github.com/ReceitaFederal/calculadora-rtc-regime-regular", "icon": "external link"}]
+    none_loaded = [{"type": "special", "options": {"match": "null", "result": {"text": "nenhuma carga",
+                                                                               "color": NEUTRAL}}}]
+
+    b.add(text("**Duas idades, duas perguntas.** *Versão publicada há* = idade da tabela em uso, contada do commit "
+               "do espelho da Receita: sobe enquanto a Receita não publica (alerta acima de 45 dias). *Fonte "
+               "verificada há* = quando o pipeline perguntou à fonte pela última vez (alerta acima de 30 h, DAG "
+               "diária). Tabela velha com fonte verificada ontem = a Receita não publicou; fonte sem verificação = "
+               "o pipeline parou de olhar. **Vigência** é a data do próprio dado (quando cada cClassTrib vale), "
+               "avaliada hoje. Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · "
+               "*[qualidade]* o dado está certo?", "Como ler"), 24, 3)
+
+    # ------------------------------------------------------------- 1 freshness
+    b.row("1 · Frescor — a versão em uso e a vigilância da fonte [observabilidade]")
+    b.add(stat("Versão em uso", "SELECT release || ' · ' || database_version FROM obs.v_rtc_carga WHERE in_use",
+               text_value=True, color_mode="none", mappings=none_loaded,
+               desc="Release da calculadora (pom.xml) e última migração da base (V00nn) que ref_rtc tem agora."), 4, 4)
+    b.add(stat("Versão publicada há", "SELECT EXTRACT(EPOCH FROM now() - published_at) FROM obs.v_rtc_carga WHERE in_use",
+               unit="dtdurations", decimals=0, mappings=none_loaded,
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 45 * DAY_S}],
+               desc="Desde o commit do espelho da Receita que trouxe a versão em uso (source_committed_at; built_at "
+                    "para versões carregadas antes da emenda 3). Check rtc_reference_age_days: alerta acima de 45 "
+                    "dias."), 4, 4)
+    b.add(stat("Fonte verificada há", f"""
+        SELECT EXTRACT(EPOCH FROM now() - MAX(finished_at)) FROM audit.pipeline_step_runs
+        WHERE {RTC_FETCH} AND status IN ('success', 'skipped')""", unit="dtdurations", decimals=0,
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 30 * HOUR_S},
+                           {"color": CRITICAL, "value": 54 * HOUR_S}],
+               desc="Último fetch_source que terminou: success (versão nova) ou skipped (mesmo sha). Check "
+                    "rtc_source_watch_freshness: alerta com 30 h (uma execução diária perdida)."), 4, 4)
+    b.add(stat("Carregada no DW em", "SELECT EXTRACT(EPOCH FROM loaded_at) * 1000 FROM obs.v_rtc_carga WHERE in_use",
+               unit="dateTimeAsLocal", color_mode="none",
+               desc="Quando rtc02 trocou o conteúdo de ref_rtc por esta versão (uma transação)."), 4, 4)
+    b.add(stat("Última mudança nos dados (fonte)", f"""
+        SELECT {day_text('MAX(applied_on)')} FROM ctrl.rtc_carga_migracao WHERE carga_id = ({RTC_IN_USE})""",
+               text_value=True, color_mode="none",
+               desc="Data mais recente em VERSAO_BASE_DADO da versão em uso: quando a Receita diz ter alterado as "
+                    "próprias tabelas. As datas não seguem a ordem das versões (V0066 é posterior à V0067)."), 4, 4)
+    b.add(stat("Versões carregadas", "SELECT COUNT(*) FROM ctrl.rtc_carga", color_mode="none",
+               desc="Uma linha por versão em ctrl.rtc_carga (recarregar uma versão substitui a linha dela)."), 4, 4)
+
+    # ------------------------------------------------------------- 2 versions and collections
+    b.row("2 · Versões e coletas — o que chegou e quando (ctrl.rtc_carga · fetch_source) [dados]")
+    b.add(table("Histórico de versões", """
+        SELECT CASE WHEN v.in_use THEN 'em uso' ELSE '' END AS uso, v.release AS versao, v.database_version AS base,
+               LEFT(v.sha, 12) AS sha, v.contract_version AS contrato, v.source_committed_at AS publicada,
+               v.release_date AS data_changelog, v.loaded_at AS carregada, v.latest_row_update AS linha_atualizada_ate,
+               v.total_rows AS linhas, v.cclasstrib_rows AS cclasstrib,
+               v.cclasstrib_rows - p.cclasstrib_rows AS delta_cclasstrib, v.tables_recreated AS tabelas_recriadas
+        FROM obs.v_rtc_carga v LEFT JOIN obs.v_rtc_carga p ON p.carga_id = v.previous_carga_id
+        ORDER BY v.loaded_at DESC, v.carga_id DESC LIMIT 50""", status_cols=(),
+                desc="publicada = commit do espelho (a data de frescor); data_changelog = a data que o CHANGELOG da "
+                     "Receita dá à release (o commit da 1.6.1 não tem entrada para ela); linha_atualizada_ate = maior "
+                     "CLTR_DATA_ATUALIZACAO; delta = contra a carga anterior; tabelas_recriadas = schema drift."),
+          24, 7)
+    b.add(table("Coletas da fonte (fetch_source): quando o pipeline perguntou e o que veio", f"""
+        SELECT started_at AS coletado_em,
+               CASE status WHEN 'success' THEN 'versão nova' WHEN 'skipped' THEN 'sem mudança'
+                           WHEN 'failed' THEN 'falhou' ELSE status END AS resultado,
+               metrics ->> 'source_sha' AS sha, metrics ->> 'release' AS versao,
+               CASE WHEN metrics ? 'backfill' THEN 'backfill' ELSE '' END AS tipo,
+               ROUND(duration_s::numeric, 1) AS duracao_s, dag_id, LEFT(error_message, 80) AS erro
+        FROM audit.pipeline_step_runs WHERE {RTC_FETCH} AND $__timeFilter(started_at)
+        ORDER BY started_at DESC LIMIT 60""", status_cols=(),
+                overrides=[{"matcher": {"id": "byName", "options": "resultado"},
+                            "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                                           {"id": "mappings", "value": [{"type": "value", "options": {
+                                               "versão nova": {"text": "✔ versão nova", "color": "blue"},
+                                               "sem mudança": {"text": "⏭ sem mudança", "color": NEUTRAL},
+                                               "falhou": {"text": "✖ falhou", "color": CRITICAL}}}]}]}],
+                desc="Cada linha é um git ls-remote na fonte. backfill = uma release antiga construída de propósito "
+                     "(param source_sha da DAG)."), 12, 9)
+    b.add(table("Mudanças da Receita trazidas pela versão em uso", f"""
+        SELECT m.version AS versao_base, {day_text('m.applied_on')} AS data, m.description AS descricao
+        FROM ctrl.rtc_carga_migracao m
+        WHERE m.carga_id = ({RTC_IN_USE})
+          AND NOT EXISTS (SELECT 1 FROM ctrl.rtc_carga_migracao p JOIN obs.v_rtc_carga v ON v.in_use
+                          WHERE p.carga_id = v.previous_carga_id AND p.version = m.version)
+        ORDER BY m.version DESC""", status_cols=(),
+                overrides=[{"matcher": {"id": "byName", "options": "descricao"},
+                            "properties": [{"id": "custom.minWidth", "value": 420}]}],
+                desc="Migrações de VERSAO_BASE_DADO que a versão em uso tem e a carga anterior não tinha. Sem carga "
+                     "anterior, aparecem todas."), 12, 9)
+    b.add(timeseries("Coletas por dia", [sql_target(f"""
+        SELECT $__timeGroupAlias(started_at, '1d'),
+               CASE status WHEN 'success' THEN 'versão nova' WHEN 'skipped' THEN 'sem mudança'
+                           WHEN 'failed' THEN 'falhou' ELSE status END AS metric, COUNT(*) AS value
+        FROM audit.pipeline_step_runs WHERE {RTC_FETCH} AND $__timeFilter(started_at)
+        GROUP BY 1, 2 ORDER BY 1""", fmt="time_series")], draw="bars", stack=True,
+        color_overrides={"versão nova": "blue", "sem mudança": "#8e8e8e", "falhou": CRITICAL},
+        desc="Uma barra por dia com coleta. Um dia sem barra = a DAG não rodou (rtc_source_watch_freshness)."), 24, 5)
+
+    # ------------------------------------------------------------- 3 size
+    # every RTC relation, whoever created it: DDL (ctrl, ai), rtc02 (ref_rtc), dbt (stg/silver/gold, dq_nfe)
+    rtc_catalog = """
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid"""
+    rtc_relations = """
+        c.relkind IN ('r', 'p', 'v', 'm')
+        AND (n.nspname = 'ref_rtc'
+             OR (n.nspname IN ('ctrl', 'stg', 'silver', 'gold', 'ai', 'dq_nfe') AND c.relname LIKE '%rtc%')
+             OR (n.nspname = 'gold' AND c.relname = 'dm_nfe_tributacao'))"""
+    rtc_objects = f"{rtc_catalog} WHERE {rtc_relations}"
+    b.row("3 · Tamanho — tabelas do projeto por camada (catálogo do Postgres + carga) [dados]")
+    b.add(stat("Objetos RTC no banco", f"SELECT COUNT(*) {rtc_objects}", color_mode="none",
+               desc="Tabelas e views de ref_rtc, controle (ctrl.rtc_*), staging, silver, gold, ponte/IA e quarentena."),
+          6, 4)
+    b.add(stat("Espaço em disco", f"""
+        SELECT SUM(pg_total_relation_size(c.oid)) {rtc_objects} AND c.relkind IN ('r', 'p', 'm')""",
+               unit="bytes", color_mode="none", desc="pg_total_relation_size: dados + índices + TOAST."), 6, 4)
+    b.add(stat("Linhas da referência (versão em uso)", "SELECT total_rows FROM obs.v_rtc_carga WHERE in_use",
+               unit="short", color_mode="none",
+               desc="Soma das linhas das 17 tabelas oficiais carregadas (contagem exata da carga, ctrl.rtc_carga)."),
+          6, 4)
+    b.add(stat("cClassTrib na versão em uso", "SELECT cclasstrib_rows FROM obs.v_rtc_carga WHERE in_use",
+               unit="short", color_mode="none",
+               desc="Linhas de CLASSIFICACAO_TRIBUTARIA (código × grupo de tributo × início de vigência)."), 6, 4)
+    b.add(table("Tabelas e views RTC por camada", f"""
+        SELECT CASE n.nspname WHEN 'ctrl' THEN '0 · controle' WHEN 'ref_rtc' THEN '1 · ref_rtc (cópia crua)'
+                              WHEN 'stg' THEN '2 · staging' WHEN 'silver' THEN '3 · silver' WHEN 'gold' THEN '4 · gold'
+                              WHEN 'ai' THEN '5 · ponte / IA' WHEN 'dq_nfe' THEN '6 · quarentena (testes)'
+                              ELSE n.nspname END AS camada,
+               n.nspname || '.' || c.relname AS objeto,
+               CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'mat. view' ELSE 'tabela' END AS tipo,
+               CASE WHEN c.relkind <> 'v' THEN s.n_live_tup END AS linhas_estatistica,
+               t.row_count AS linhas_na_carga,
+               CASE WHEN c.relkind <> 'v' THEN pg_total_relation_size(c.oid) END AS tamanho,
+               GREATEST(s.last_analyze, s.last_autoanalyze) AS ultima_analise
+        {rtc_catalog}
+        LEFT JOIN obs.v_rtc_carga_tabela t ON t.in_use AND n.nspname = 'ref_rtc' AND lower(t.table_name) = c.relname
+        WHERE {rtc_relations}
+        ORDER BY camada, tamanho DESC NULLS LAST, objeto""", status_cols=(),
+                overrides=[{"matcher": {"id": "byName", "options": "tamanho"},
+                            "properties": [{"id": "unit", "value": "bytes"}]},
+                           {"matcher": {"id": "byName", "options": "objeto"},
+                            "properties": [{"id": "custom.minWidth", "value": 300}]}],
+                desc="linhas_estatistica = n_live_tup (coletor de estatísticas, aproximado); linhas_na_carga = "
+                     "contagem exata da versão em uso (ref_rtc), reconciliada com a silver pelo check "
+                     "rtc_serving_parity. Views não ocupam espaço."), 24, 10)
+    b.add(table("Linhas por tabela: versão em uso × anterior", """
+        SELECT table_name AS tabela, previous_row_count AS anterior, row_count AS atual,
+               row_count - previous_row_count AS delta,
+               ROUND(100.0 * (row_count - previous_row_count) / NULLIF(previous_row_count, 0), 1) AS delta_pct
+        FROM obs.v_rtc_carga_tabela WHERE in_use
+        ORDER BY ABS(row_count - COALESCE(previous_row_count, row_count)) DESC, table_name""", status_cols=(),
+                overrides=[{"matcher": {"id": "byName", "options": "delta_pct"},
+                            "properties": [{"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                                           {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                                               {"color": CRITICAL, "value": None}, {"color": WARN, "value": -10},
+                                               {"color": NEUTRAL, "value": -0.0001}]}}]}],
+                desc="O que a release mudou, tabela a tabela. Uma queda forte (vermelho abaixo de -10%) numa tabela "
+                     "que a aderência usa merece leitura antes de qualquer outra coisa."), 12, 8)
+    b.add(table("Modelos dbt RTC (última execução)", """
+        SELECT DISTINCT ON (name) name AS modelo, materialization AS materializacao, rows_affected AS linhas,
+               ROUND(execution_time::numeric, 2) AS duracao_s, status, created_at AS executado_em
+        FROM elementary.dbt_run_results
+        WHERE resource_type = 'model' AND (name LIKE '%rtc%' OR name = 'dm_nfe_tributacao')
+        ORDER BY name, created_at DESC""",
+                desc="Do dbt (Elementary): linhas escritas e duração de staging, silver e gold do RTC. Views: sem "
+                     "linhas."), 12, 8)
+    p = timeseries("Linhas por tabela ao longo das versões (eixo log)", [sql_target("""
+        SELECT published_at AS time, table_name AS metric, row_count AS value
+        FROM obs.v_rtc_carga_tabela WHERE $__timeFilter(published_at) ORDER BY 1""", fmt="time_series")],
+        unit="short", legend="table",
+        desc="Um ponto por versão carregada, na data em que a fonte a publicou. Escala log: TRIBUTO (4) e "
+             "NCM_APLICAVEL (1.372) no mesmo eixo.")
+    p["fieldConfig"]["defaults"]["custom"].update(showPoints="always", fillOpacity=0, axisSoftMin=None,
+                                                  scaleDistribution={"type": "log", "log": 10})
+    b.add(p, 24, 8)
+
+    # ------------------------------------------------------------- 4 validity
+    vig = f"FROM obs.v_rtc_vigencia WHERE {RTC_CCLASSTRIB}"
+    b.row("4 · Vigência — as datas do próprio dado (versão em uso, avaliada hoje) [qualidade]")
+    b.add(stat("cClassTrib vigentes hoje", f"SELECT in_force {vig}", unit="short", color_mode="none",
+               desc="início ≤ hoje e (fim vazio ou fim ≥ hoje)."), 4, 4)
+    b.add(stat("Entram em vigor depois", f"SELECT future {vig}", unit="short", color_mode="none",
+               desc="Início no futuro: passam a valer sem nova carga (a contagem muda sozinha no dia)."), 4, 4)
+    b.add(stat("Próxima entrada em vigor", f"SELECT {day_text('next_start')} {vig}", text_value=True,
+               color_mode="none", mappings=NULL_NEUTRAL, desc="Menor início de vigência depois de hoje."), 4, 4)
+    b.add(stat("Encerradas", f"SELECT ended {vig}", unit="short", color_mode="none",
+               desc="Fim de vigência antes de hoje."), 4, 4)
+    b.add(stat("Vigência de um dia ou menos", f"SELECT one_day_or_less {vig}", decimals=0,
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 4}],
+               desc="fim ≤ início: retiradas antes de valer. Linha de base 3 (220001-220003, 1.6.1 e 1.7.2); "
+                    "a 4ª alerta (check rtc_cclasstrib_one_day_validity). A aderência é inclusiva: um item emitido "
+                    "nesse dia ainda conta como vigente."), 4, 4)
+    b.add(stat("Linha atualizada até", f"SELECT {day_text('latest_row_update')} FROM obs.v_rtc_carga WHERE in_use",
+               text_value=True, color_mode="none", mappings=NULL_NEUTRAL,
+               desc="Maior CLTR_DATA_ATUALIZACAO: o carimbo da própria Receita em cada cClassTrib."), 4, 4)
+    b.add(table("Vigência por tabela (todas as tabelas com início de vigência)", """
+        SELECT table_name AS tabela, row_count AS linhas, in_force AS vigentes, future AS futuras, ended AS encerradas,
+               one_day_or_less AS um_dia_ou_menos, first_start AS primeiro_inicio, last_start AS ultimo_inicio,
+               next_start AS proximo_inicio
+        FROM obs.v_rtc_vigencia ORDER BY table_name""", status_cols=(),
+                desc="vigentes + futuras + encerradas = linhas. Vazio = versão em uso carregada antes do perfil "
+                     "(check rtc_reference_profile_recorded: rode a DAG com force)."), 14, 8)
+    b.add(table("Faixas de vigência (início → fim)", f"""
+        SELECT table_name AS tabela, valid_from AS inicio, COALESCE(valid_to::text, 'aberta') AS fim,
+               row_count AS linhas
+        FROM ctrl.rtc_carga_vigencia WHERE carga_id = ({RTC_IN_USE})
+        ORDER BY table_name, valid_from, valid_to NULLS FIRST""", status_cols=(),
+                desc="As datas como a Receita publicou, agrupadas: cada linha é um par (início, fim) e quantas linhas "
+                     "da tabela o têm."), 10, 8)
+
+    # ------------------------------------------------------------- 5 quality and execution
+    latest_tests = f"""
+        FROM (SELECT DISTINCT ON (test_unique_id, column_name, test_sub_type) *
+              FROM elementary.elementary_test_results WHERE {RTC_TESTS}
+              ORDER BY test_unique_id, column_name, test_sub_type, detected_at DESC) t"""
+    b.row("5 · Testes, checks e execução — o dado está certo? a carga está saudável? [qualidade · observabilidade]")
+    b.add(stat("Checks com falha/erro", f"""
+        SELECT COUNT(*) FROM obs.v_check_last_result WHERE {RTC_CHECKS} AND status IN ('fail', 'error')""",
+               thresholds=ZERO_GOOD), 4, 4)
+    b.add(stat("Checks em alerta", f"""
+        SELECT COUNT(*) FROM obs.v_check_last_result WHERE {RTC_CHECKS} AND status = 'warn'""",
+               thresholds=ZERO_GOOD_WARN), 4, 4)
+    b.add(stat("Testes dbt RTC com falha", f"SELECT COUNT(*) {latest_tests} WHERE status IN ('fail', 'error')",
+               thresholds=ZERO_GOOD), 4, 4)
+    b.add(stat("Testes dbt RTC com alerta", f"SELECT COUNT(*) {latest_tests} WHERE status = 'warn'",
+               thresholds=ZERO_GOOD_WARN,
+               desc="Regras de negócio da aderência (warn): itens de NF-e fora da tabela oficial. Sinal, não erro."),
+          4, 4)
+    b.add(stat("Registros sinalizados", f"SELECT COALESCE(SUM(failures), 0) {latest_tests} WHERE status <> 'pass'",
+               unit="short", thresholds=ZERO_GOOD_WARN, desc="Linhas na quarentena (dq_nfe) dos testes não aprovados."),
+          4, 4)
+    b.add(stat("Steps RTC com falha", f"""
+        SELECT COUNT(*) FROM audit.pipeline_step_runs
+        WHERE {RTC_STEPS} AND status = 'failed' AND $__timeFilter(started_at)""",
+               thresholds=ZERO_GOOD, desc="No período selecionado."), 4, 4)
+    b.add(table("Health checks RTC — último resultado", f"""
+        SELECT check_name AS check, check_type AS tipo, status, severity AS severidade,
+               ROUND(observed_value::numeric, 2) AS observado, expected AS esperado, LEFT(message, 90) AS mensagem,
+               checked_at
+        FROM obs.v_check_last_result WHERE {RTC_CHECKS}
+        ORDER BY CASE status WHEN 'fail' THEN 0 WHEN 'error' THEN 1 WHEN 'warn' THEN 2 WHEN 'pass' THEN 3 ELSE 4 END,
+                 check_name""",
+                overrides=[{"matcher": {"id": "byName", "options": "check"},
+                            "properties": [{"id": "custom.minWidth", "value": 250}]}],
+                desc="pipelines/observability/checks.yml (rtc, rtc_explain). skipped = requer o perfil AI."), 12, 9)
+    b.add(table("Testes dbt RTC — último resultado não aprovado", f"""
+        SELECT COALESCE(test_short_name, test_type) AS teste, table_name AS modelo, column_name AS coluna, status,
+               failures AS registros, detected_at
+        {latest_tests} WHERE status <> 'pass' ORDER BY failures DESC NULLS LAST""",
+                desc="Detalhe das linhas: schema dq_nfe (store_failures)."), 12, 9)
+    b.add(table("Steps do pipeline (última execução)", f"""
+        SELECT pipeline, step, health AS status, started_at, ROUND(elapsed_s::numeric, 1) AS duracao_s, rows_out AS linhas,
+               dag_id, LEFT(error_message, 100) AS erro
+        FROM obs.v_step_last_run WHERE {RTC_STEPS}
+        ORDER BY array_position(ARRAY['fetch_source', 'load_reference', 'link_lc214', 'health_checks_rtc',
+                                      'explain_cclasstrib', 'health_checks_rtc_explain'], step), started_at DESC""",
+                desc="skipped (exit 99) = nada novo para aquele step; não é falha. explain_cclasstrib é a dag_rtc_explain "
+                     "(perfil AI)."), 12, 8)
+    p = timeseries("Duração por step (eixo log)", [sql_target(f"""
+        SELECT started_at AS time, step AS metric, duration_s AS value
+        FROM audit.pipeline_step_runs
+        WHERE {RTC_STEPS} AND status IN ('success', 'skipped') AND $__timeFilter(started_at)
+        ORDER BY 1""", fmt="time_series")], unit="s", draw="points",
+        desc="Cada ponto é uma execução. Escala log: a carga leva segundos, a explicação com o LLM local até 80 min.")
+    p["fieldConfig"]["defaults"]["custom"].update(axisSoftMin=None, scaleDistribution={"type": "log", "log": 10})
+    b.add(p, 12, 8)
+    b.add(table("Execuções da dag_rtc_ref", """
+        SELECT run_id, run_type AS tipo, state AS status, start_date AS inicio,
+               ROUND(EXTRACT(EPOCH FROM end_date - start_date)::numeric) AS duracao_s
+        FROM dag_run WHERE dag_id = 'dag_rtc_ref' AND $__timeFilter(start_date)
+        ORDER BY start_date DESC LIMIT 20""", ds=AF,
+                desc="Do banco de metadados do Airflow. Uma execução de backfill traz o param source_sha."), 24, 6)
+    return b
+
+
 if __name__ == "__main__":
-    for board in (pipeline_health(), airflow_platform(), logs_explorer(), nfe_fiscal(), anp_produto(), rag_lc214()):
+    for board in (pipeline_health(), airflow_platform(), logs_explorer(), nfe_fiscal(), anp_produto(), rag_lc214(),
+                  rtc_referencia()):
         print("wrote", board.write())

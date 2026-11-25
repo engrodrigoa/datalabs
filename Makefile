@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 AF := $(COMPOSE) exec -T airflow-scheduler
 
-.PHONY: help preflight doctor creds models models-export models-import elementary env up up-ai up-gpu down clean ps logs demo demo-offline health dbt-deps dbt-parse db-bootstrap dashboards sample-data test lint urls nfe-quickstart nfe-demo nfe-stream nfe-backfill rtc-ref
+.PHONY: help preflight doctor creds models models-export models-import elementary env up up-ai up-gpu down clean ps logs demo demo-offline health dbt-deps dbt-parse db-bootstrap dashboards sample-data test lint urls nfe-quickstart nfe-demo nfe-stream nfe-backfill rtc-ref rtc-backfill
 
 help: ## list targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -160,6 +160,13 @@ rtc-ref: ## RTC: busca a tabela oficial cClassTrib/NCM (Receita) e recalcula a a
 	@echo ""
 	@echo "  acompanhe:  http://localhost:8080/dags/dag_rtc_ref"
 	@echo "  resultado:  SELECT * FROM gold.ag_nfe_aderencia_rtc_mensal ORDER BY 1, 2, 4;"
+
+rtc-backfill: ## RTC: carrega uma release ANTIGA da tabela oficial no histórico (SHA=<commit de 40 hex do espelho>)
+	@test -n "$(SHA)" || { echo "uso: make rtc-backfill SHA=<commit completo>   (1.6.1 = 150cccbe414d4a5edea703e4f7a424af5aa222c7)"; exit 1; }
+	$(AF) airflow dags trigger dag_rtc_ref -c '{"source_sha": "$(SHA)"}'
+	@echo ""
+	@echo "  depois que terminar: make rtc-ref  (volta para a release mais nova; o backfill não dispara a dag_rtc_explain)"
+	@echo "  histórico:           SELECT * FROM obs.v_rtc_carga ORDER BY loaded_at;   board: DataLabs · RTC"
 
 rtc-explain: ## RTC (perfil AI): explica cada cClassTrib a partir dos dispositivos da ponte, citando a LC 214
 	@echo "aguardando o Airflow registrar o dag_rtc_explain (DAG nova: até ~5 min, e nasce pausada)..."
