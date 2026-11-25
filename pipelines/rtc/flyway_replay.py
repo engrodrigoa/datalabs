@@ -226,7 +226,8 @@ def migrations(con: sqlite3.Connection) -> list[tuple]:
     """(version, applied_on, description) of every change the Receita recorded in VERSAO_BASE_DADO.
 
     applied_on is the date the source gives the change, not its order: V0066 is dated 2026-10-28 and V0067
-    2026-09-23 (1.7.2). Missing columns read as None (older layouts, test fixtures).
+    2026-09-23 (1.7.2). None when the script stamped the replay's own clock (V0008-V0012), and when the columns
+    are missing (older layouts, test fixtures).
     """
     cols = {c.upper(): c for c in _columns(con, "VERSAO_BASE_DADO")}
     if "VRBD_VERSAO_BASE_DADO" not in cols:
@@ -239,8 +240,15 @@ def migrations(con: sqlite3.Connection) -> list[tuple]:
     for version, applied, desc in rows:
         if version not in seen:                  # one row per version (the key of ctrl.rtc_carga_migracao)
             seen.add(version)
-            out.append((version, _day(applied), desc))
+            out.append((version, None if _replay_stamp(applied) else _day(applied), desc))
     return out
+
+
+def _replay_stamp(value) -> bool:
+    """A date written by the replay, not by the Receita: V0008-V0012 insert VRBD_DATA = datetime('now') (measured
+    2026-11-24), so they carry the build's clock. The source's own dates are a day ('2026-11-09') or midnight."""
+    text = str(value or "")
+    return len(text) > 10 and text[11:19] not in ("", "00:00:00")
 
 
 def latest_row_update(con: sqlite3.Connection, tables: Iterable[str] = EXPORT_TABLES) -> str | None:

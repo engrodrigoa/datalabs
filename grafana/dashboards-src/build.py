@@ -1156,6 +1156,8 @@ def rag_lc214() -> Board:
 # =====================================================================================================
 # 7) RTC — official cClassTrib/NCM tables of the Receita calculator (ADR 0019, amendment 3)
 # =====================================================================================================
+# Columns of type date go out as DD/MM/YYYY text: Grafana reads a date as midnight UTC and a browser west of UTC
+# shows the day before (2026-11-18 -> 2026-11-17 21:00).
 # Reads only DDL objects (obs.v_rtc_*, ctrl.rtc_*, audit.*, elementary.*) and the Postgres catalog: never ref_rtc
 # (created by rtc02) nor the RTC dbt models, so every panel works on a fresh clone and in the CI SQL test.
 RTC_IN_USE = "SELECT carga_id FROM obs.v_rtc_carga WHERE in_use"
@@ -1222,7 +1224,8 @@ def rtc_referencia() -> Board:
         SELECT {day_text('MAX(applied_on)')} FROM ctrl.rtc_carga_migracao WHERE carga_id = ({RTC_IN_USE})""",
                text_value=True, color_mode="none",
                desc="Data mais recente em VERSAO_BASE_DADO da versão em uso: quando a Receita diz ter alterado as "
-                    "próprias tabelas. As datas não seguem a ordem das versões (V0066 é posterior à V0067)."), 4, 4)
+                    "próprias tabelas. As datas não seguem a ordem das versões (V0066 é posterior à V0067); "
+                    "V0008-V0012 gravam a hora do replay e ficam sem data."), 4, 4)
     b.add(stat("Versões carregadas", "SELECT COUNT(*) FROM ctrl.rtc_carga", color_mode="none",
                desc="Uma linha por versão em ctrl.rtc_carga (recarregar uma versão substitui a linha dela)."), 4, 4)
 
@@ -1231,7 +1234,7 @@ def rtc_referencia() -> Board:
     b.add(table("Histórico de versões", """
         SELECT CASE WHEN v.in_use THEN 'em uso' ELSE '' END AS uso, v.release AS versao, v.database_version AS base,
                LEFT(v.sha, 12) AS sha, v.contract_version AS contrato, v.source_committed_at AS publicada,
-               v.release_date AS data_changelog, v.loaded_at AS carregada, v.latest_row_update AS linha_atualizada_ate,
+               to_char(v.release_date, 'DD/MM/YYYY') AS data_changelog, v.loaded_at AS carregada, to_char(v.latest_row_update, 'DD/MM/YYYY') AS linha_atualizada_ate,
                v.total_rows AS linhas, v.cclasstrib_rows AS cclasstrib,
                v.cclasstrib_rows - p.cclasstrib_rows AS delta_cclasstrib, v.tables_recreated AS tabelas_recriadas
         FROM obs.v_rtc_carga v LEFT JOIN obs.v_rtc_carga p ON p.carga_id = v.previous_carga_id
@@ -1377,13 +1380,14 @@ def rtc_referencia() -> Board:
                desc="Maior CLTR_DATA_ATUALIZACAO: o carimbo da própria Receita em cada cClassTrib."), 4, 4)
     b.add(table("Vigência por tabela (todas as tabelas com início de vigência)", """
         SELECT table_name AS tabela, row_count AS linhas, in_force AS vigentes, future AS futuras, ended AS encerradas,
-               one_day_or_less AS um_dia_ou_menos, first_start AS primeiro_inicio, last_start AS ultimo_inicio,
-               next_start AS proximo_inicio
+               one_day_or_less AS um_dia_ou_menos, to_char(first_start, 'DD/MM/YYYY') AS primeiro_inicio,
+               to_char(last_start, 'DD/MM/YYYY') AS ultimo_inicio, to_char(next_start, 'DD/MM/YYYY') AS proximo_inicio
         FROM obs.v_rtc_vigencia ORDER BY table_name""", status_cols=(),
                 desc="vigentes + futuras + encerradas = linhas. Vazio = versão em uso carregada antes do perfil "
                      "(check rtc_reference_profile_recorded: rode a DAG com force)."), 14, 8)
     b.add(table("Faixas de vigência (início → fim)", f"""
-        SELECT table_name AS tabela, valid_from AS inicio, COALESCE(valid_to::text, 'aberta') AS fim,
+        SELECT table_name AS tabela, to_char(valid_from, 'DD/MM/YYYY') AS inicio,
+               COALESCE(to_char(valid_to, 'DD/MM/YYYY'), 'aberta') AS fim,
                row_count AS linhas
         FROM ctrl.rtc_carga_vigencia WHERE carga_id = ({RTC_IN_USE})
         ORDER BY table_name, valid_from, valid_to NULLS FIRST""", status_cols=(),

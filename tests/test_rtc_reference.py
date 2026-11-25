@@ -340,3 +340,12 @@ def test_rtc01_backfill_needs_a_full_sha(tmp_path, bad):
 ])
 def test_rtc02_loads_unless_the_version_is_already_in_use(in_use, force, expected):
     assert rtc02.should_load(in_use, "a" * 40, 2, force) is expected
+
+
+def test_migrations_drop_dates_stamped_by_the_replay(tmp_path):
+    """V0008-V0012 insert VRBD_DATA = datetime('now'): the build's clock is not a date of the Receita."""
+    con = _timed_db(tmp_path)
+    con.execute("ALTER TABLE VERSAO_BASE_DADO ADD COLUMN VRBD_DATA TEXT")
+    con.execute("UPDATE VERSAO_BASE_DADO SET VRBD_DATA = '2026-11-25 01:28:50' WHERE VRBD_VERSAO_BASE_DADO = 'V0002'")
+    con.execute("UPDATE VERSAO_BASE_DADO SET VRBD_DATA = '2026-11-09 00:00:00' WHERE VRBD_VERSAO_BASE_DADO = 'V0010'")
+    assert fr.migrations(con) == [("V0002", None, None), ("V0010", "2026-11-09", None)]
