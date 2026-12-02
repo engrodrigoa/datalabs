@@ -536,7 +536,8 @@ and [0007](docs/adr/0007-rag-incremental-embeddings.md) (incremental embeddings)
 **AI: the LC 214 RAG (focus)**
 - [x] NF-e × LC 214 bridge: each official cClassTrib's legal reference resolved into provisions by the router, no LLM ([ADR 0021](docs/adr/0021-cclasstrib-lc214-bridge.md))
 - [x] Why each cClassTrib has its treatment: the local LLM explains it from the bridge's provisions, citing the law ([ADR 0022](docs/adr/0022-cclasstrib-explanation.md))
-- [ ] Explanation baseline from the first full lab run (`rtc04_explain --write-baseline`); NF-e item → explanation join in dbt
+- [x] Explanation measured on the real model and accepted against a criterion fixed beforehand: 94.5% explained, 0 rates without source, golden 10/10 approved ([ADR 0022](docs/adr/0022-cclasstrib-explanation.md))
+- [ ] NF-e item → explanation join in dbt
 - [ ] Answer generation to its acceptance bar (2/9 → 3/9 measured, ADR 0015): fiscal → legal glossary, labelled context lines, full golden run on the lambda server
 - [ ] Retrieval quality: hybrid search (Postgres full-text + vectors with reciprocal rank fusion) against the fiscal vocabulary gap, a similarity threshold that answers "not in the law"
 - [ ] Answer-level evaluation (faithfulness) next to the citation check

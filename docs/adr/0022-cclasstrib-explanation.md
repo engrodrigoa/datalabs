@@ -4,7 +4,8 @@
 emitted by `dag_rtc_ref.publish_rtc`, table `ai.rtc_cclasstrib_explicacao` in
 `infra/postgres/init/sql/10_rtc_explain.sql`, golden cases `pipelines/rtc/explain_golden.yml`, checks `rtc_explain_*`,
 NF-e board row "Explicação por cClassTrib"). The plumbing is measured on the real table with a scripted model; the
-model's own level is measured by the first lab run, which writes `pipelines/rtc/explain_baseline.yml`.
+model's own level was measured by the first full lab run (2026-11-23 to 25, qwen2.5:3b) and judged against an
+acceptance criterion fixed before reading it (below), which it passed; `pipelines/rtc/explain_baseline.yml` records it.
 
 **Context.** The bridge (ADR 0021) tells an auditor *where* in the LC 214 each official cClassTrib is grounded:
 `200038 → art. 138`. It does not say *why* the classification has its treatment ("alíquota reduzida em 60%",
@@ -88,6 +89,34 @@ qwen2.5:3b under `model_text`). It tests the code around the model, not the mode
 LC" (the router reads a bare "a" as an alínea only at the end of a reference, since "a" is also a Portuguese word),
 so the citation lands on the inciso, outside the anchor. That is the model's prose, not the bridge, and the real
 model will write its own; the check reports it either way.
+
+**Acceptance criterion, fixed before reading the real run (2026-12-01).** The explanation stays in the lab only if it
+works in the structure above as it is: CPU, qwen2.5:3b, the current prompt, no tuning to rescue it. All three, or it
+is removed (DAG, table, board row) and this ADR is superseded:
+
+| Criterion | Bar | Why this bar |
+|---|---|---|
+| `explained_pct` (anchored rows that passed the barriers) | ≥ 90% | a refusal is safe, but a lab that mostly refuses explains nothing |
+| rows with `numeros_sem_fonte` | 0 | an invented rate is the costliest error for an auditor |
+| golden cases approved by the owner's reading | ≥ 5 of 10 | deliberately tolerant for a 3B model on CPU: the gate guards against a *drop*, not a level; the notes say what each approval tolerated |
+
+**Measured on the real model (2026-11-23 to 25, drained by `dag_rtc_explain` in 80-min runs; reference
+`0d4b073da96d` × law `688c11ab8f25`, qwen2.5:3b).**
+
+| Outcome | Rows | With a number without source |
+|---|---|---|
+| explained | 189 | 0 |
+| refused (no valid citation left: the barrier held) | 11 | 0 |
+| no_anchor (fixed text, no LLM) | 2 | — |
+
+`explained_pct` = 189 / 200 anchored = **94.5%**; **0** numbers without source; golden **10 / 10 approved**
+(6 without remarks, 4 with one, recorded per case in `explain_golden.yml`). None of the remarks is a false statement;
+they are precision misses: a citation wider than the anchor (explain-07: the whole art. 485 for its inciso I, the
+case `cites expected` flags by design), a list announced but cited in part (explain-04), the source's own ambiguity
+carried into the text (explain-06), and a rate taken from the table's facts stated as if a provision shown carried
+it (explain-02: art. 308 grounds the CBS zero, not the IBS 60%). The last kind is not caught by
+`numeros_sem_fonte` (the rate *is* in the facts): a check that separates "in the facts" from "in the law shown" is the
+next refinement, not a reason to reject the run.
 
 **Consequences.**
 - The first full run is ~3 h of CPU in the lab (drained in 80-min runs, or one manual run with a larger
