@@ -1181,10 +1181,12 @@ ADERENCIA_MOTIVO = """CASE status_aderencia
     WHEN 'cclasstrib_fora_vigencia' THEN 'fora de vigência' WHEN 'cst_incompativel' THEN 'CST incompatível'
     WHEN 'ncm_inelegivel' THEN 'NCM inelegível' WHEN 'reducao_divergente' THEN 'redução divergente'
     ELSE status_aderencia END"""
-# A motive is a category, not a state: blues and purples, never the status greens/yellows/reds (an error drawn in
-# green reads as healthy). Fixed per motive, so a color means the same motive on every refresh.
-ADERENCIA_CORES = {"sem cClassTrib": "#8AB8FF", "cClassTrib inexistente": "#5794F2", "fora de vigência": "#3274D9",
-                   "CST incompatível": "#CA95E5", "NCM inelegível": "#B877D9", "redução divergente": "#8F3BB8"}
+# A motive is a category, not a state: never the status greens/yellows/oranges/reds (an error drawn in green reads
+# as healthy). Fixed per motive, so a color means the same motive on every refresh. The three motives the data
+# actually shows (CST, NCM, redução) get three different hues (blue, purple, cyan): tones of one hue cannot be told
+# apart in a stacked bar. The rare ones take lighter/darker variants.
+ADERENCIA_CORES = {"CST incompatível": "#3274D9", "NCM inelegível": "#A352CC", "redução divergente": "#00B5D8",
+                   "sem cClassTrib": "#8AB8FF", "cClassTrib inexistente": "#1F3F8F", "fora de vigência": "#DEB6F2"}
 
 
 def rtc_referencia() -> Board:
