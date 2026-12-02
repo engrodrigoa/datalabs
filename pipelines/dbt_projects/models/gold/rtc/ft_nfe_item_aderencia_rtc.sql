@@ -57,6 +57,17 @@ classif as (
     select * from {{ ref('rtc_cclasstrib') }} where grupo_tributo = 'IBSCBS'
 ),
 
+-- The matched official line (c, below) is null exactly when the item fails before it (CST incompatível, fora de
+-- vigência): the description and the version must not depend on the match, or they go missing on the errors.
+descricao as (
+    select distinct on (cclasstrib) cclasstrib, descricao
+    from classif order by cclasstrib, dt_inicio_vigencia desc
+),
+
+versao as (
+    select distinct rtc_release, rtc_versao_base, rtc_sha from classif   -- one reference in use: one row
+),
+
 avaliacao as (
     select
         it.chave_acesso, it.n_item,
@@ -119,7 +130,7 @@ select
     a.cst_oficial,                              -- CST da tabela oficial para a cClassTrib (diagnóstico)
     it.cclasstrib,
     a.cltr_id,                                  -- linha oficial casada (vigente + CST coerente): chave da ponte LC 214
-    c.descricao                                 as cclasstrib_descricao,
+    coalesce(c.descricao, d.descricao)          as cclasstrib_descricao,   -- the matched line, else the code's latest
     c.tipo_aliquota,
     c.tem_lista_ncm,
     c.fundamentacao_legal,
@@ -143,12 +154,14 @@ select
     it.p_red_decl_cbs,                          -- % declarado (CBS), derivado da alíquota efetiva
     rd.p_red_ofic_cbs,
     it.v_ibscbs,
-    c.rtc_release,
-    c.rtc_versao_base,
-    c.rtc_sha,
+    v.rtc_release,
+    v.rtc_versao_base,
+    v.rtc_sha,
     now()                                       as dbt_processado_em
 from item as it
 join avaliacao as a using (chave_acesso, n_item)
 left join classif as c on c.cltr_id = a.cltr_id
+left join descricao as d on d.cclasstrib = it.cclasstrib
+left join versao as v on true
 left join elegibilidade as el using (chave_acesso, n_item)
 left join reducao as rd using (chave_acesso, n_item)

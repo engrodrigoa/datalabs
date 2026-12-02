@@ -1181,6 +1181,10 @@ ADERENCIA_MOTIVO = """CASE status_aderencia
     WHEN 'cclasstrib_fora_vigencia' THEN 'fora de vigência' WHEN 'cst_incompativel' THEN 'CST incompatível'
     WHEN 'ncm_inelegivel' THEN 'NCM inelegível' WHEN 'reducao_divergente' THEN 'redução divergente'
     ELSE status_aderencia END"""
+# A motive is a category, not a state: blues and purples, never the status greens/yellows/reds (an error drawn in
+# green reads as healthy). Fixed per motive, so a color means the same motive on every refresh.
+ADERENCIA_CORES = {"sem cClassTrib": "#8AB8FF", "cClassTrib inexistente": "#5794F2", "fora de vigência": "#3274D9",
+                   "CST incompatível": "#CA95E5", "NCM inelegível": "#B877D9", "redução divergente": "#8F3BB8"}
 
 
 def rtc_referencia() -> Board:
@@ -1480,6 +1484,7 @@ def rtc_referencia() -> Board:
         SELECT mes_emissao::timestamp AS time, {ADERENCIA_MOTIVO} AS metric, SUM(itens) AS value
         FROM {RTC_ADERENCIA} WHERE status_aderencia <> 'aderente'
         GROUP BY 1, 2 ORDER BY 1""", fmt="time_series")], unit="short", draw="bars", stack=True,
+        color_overrides=ADERENCIA_CORES,
         desc="O primeiro motivo que falha, na ordem das regras: sem cClassTrib → inexistente → fora de vigência "
              "→ CST incompatível → NCM inelegível → redução divergente. Mês da emissão da nota; amplie o período "
              "do board para ver meses mais antigos."), 18, 8)
@@ -1494,6 +1499,10 @@ def rtc_referencia() -> Board:
                ROUND(valor_ibscbs, 2) AS ibs_cbs_destacado
         FROM p WHERE status_aderencia <> 'aderente'
         ORDER BY itens DESC, cclasstrib LIMIT 15""", sort="itens",
+                overrides=[{"matcher": {"id": "byName", "options": "pct_dos_itens_da_cclasstrib"},
+                            "properties": [{"id": "unit", "value": "percent"}, {"id": "decimals", "value": 1}]},
+                           {"matcher": {"id": "byName", "options": "ibs_cbs_destacado"},
+                            "properties": [{"id": "unit", "value": "currencyBRL"}, {"id": "decimals", "value": 2}]}],
                 desc="Onde corrigir primeiro: cClassTrib × motivo, com a fatia dos itens daquela cClassTrib que "
                      "falham e o IBS/CBS destacado nesses itens (o valor que a classificação errada coloca em "
                      "dúvida). Sem CNPJ: o detalhe por emitente fica na fato ft_nfe_item_aderencia_rtc."), 24, 8)
