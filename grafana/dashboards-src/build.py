@@ -1175,11 +1175,20 @@ def day_text(expr: str) -> str:
     return f"to_char({expr}, 'DD/MM/YYYY')"
 
 
+RTC_ADERENCIA = "gold.ag_nfe_aderencia_rtc_mensal"
+ADERENCIA_MOTIVO = """CASE status_aderencia
+    WHEN 'sem_cclasstrib' THEN 'sem cClassTrib' WHEN 'cclasstrib_inexistente' THEN 'cClassTrib inexistente'
+    WHEN 'cclasstrib_fora_vigencia' THEN 'fora de vigência' WHEN 'cst_incompativel' THEN 'CST incompatível'
+    WHEN 'ncm_inelegivel' THEN 'NCM inelegível' WHEN 'reducao_divergente' THEN 'redução divergente'
+    ELSE status_aderencia END"""
+
+
 def rtc_referencia() -> Board:
     b = Board("datalabs-rtc", "DataLabs · RTC (tabelas oficiais)",
-              "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019): frescor da versão em uso e "
-              "da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência dos dados, testes e checks. "
-              "Lê só objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o catálogo do Postgres.",
+              "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019). Pipeline (linhas 1-5): "
+              "frescor da versão em uso e da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência "
+              "dos dados, testes e checks, lendo objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o "
+              "catálogo do Postgres. Analytics (linha 6): a aderência dos itens de NF-e à tabela oficial, do gold.",
               ["datalabs", "rtc", "nfe", "observability", "data-quality"], refresh="5m", time_from="now-90d")
     b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"},
                {"title": "NF-e (IBS/CBS)", "type": "link", "url": "/d/datalabs-nfe", "icon": "dashboard"},
@@ -1196,8 +1205,9 @@ def rtc_referencia() -> Board:
                "verificada há* = quando o pipeline perguntou à fonte pela última vez (alerta acima de 30 h, DAG "
                "diária). Tabela velha com fonte verificada ontem = a Receita não publicou; fonte sem verificação = "
                "o pipeline parou de olhar. **Vigência** é a data do próprio dado (quando cada cClassTrib vale), "
-               "avaliada hoje. Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · "
-               "*[qualidade]* o dado está certo?", "Como ler"), 24, 3)
+               "avaliada hoje. **Aderência** (linha 6) é o uso da tabela: os itens de NF-e seguem a classificação "
+               "oficial? Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · "
+               "*[qualidade]* o dado está certo? · *[analytics]* o que o dado responde", "Como ler"), 24, 4)
 
     # ------------------------------------------------------------- 1 freshness
     b.row("1 · Frescor — a versão em uso e a vigilância da fonte [observabilidade]")
@@ -1456,6 +1466,37 @@ def rtc_referencia() -> Board:
         FROM dag_run WHERE dag_id = 'dag_rtc_ref' AND $__timeFilter(start_date)
         ORDER BY start_date DESC LIMIT 20""", ds=AF,
                 desc="Do banco de metadados do Airflow. Uma execução de backfill traz o param source_sha."), 24, 6)
+
+    # ------------------------------------------------------------- 6 adherence (the use of the table)
+    b.row("6 · Aderência — as NF-e seguem a classificação oficial? (gold.ag_nfe_aderencia_rtc_mensal) [analytics]")
+    b.add(stat("Itens aderentes", f"""
+        SELECT 100.0 * SUM(itens) FILTER (WHERE status_aderencia = 'aderente') / NULLIF(SUM(itens), 0)
+        FROM {RTC_ADERENCIA}""", unit="percent", decimals=1, color_mode="none",
+               desc="Itens de NF-e cuja cClassTrib existe, está vigente na emissão, combina com o CST, aceita o NCM "
+                    "e declara a redução oficial (ADR 0019). Resultado de negócio, não saúde da carga: a massa "
+                    "sintética planta erros de propósito, então 100% não é a meta aqui. Todo o período carregado."),
+          6, 8)
+    b.add(timeseries("Itens não aderentes por motivo e mês de emissão", [sql_target(f"""
+        SELECT mes_emissao::timestamp AS time, {ADERENCIA_MOTIVO} AS metric, SUM(itens) AS value
+        FROM {RTC_ADERENCIA} WHERE status_aderencia <> 'aderente'
+        GROUP BY 1, 2 ORDER BY 1""", fmt="time_series")], unit="short", draw="bars", stack=True,
+        desc="O primeiro motivo que falha, na ordem das regras: sem cClassTrib → inexistente → fora de vigência "
+             "→ CST incompatível → NCM inelegível → redução divergente. Mês da emissão da nota; amplie o período "
+             "do board para ver meses mais antigos."), 18, 8)
+    b.add(table("cClassTrib com mais itens não aderentes", f"""
+        WITH t AS (
+            SELECT cclasstrib, status_aderencia, MAX(cclasstrib_descricao) AS descricao,
+                   SUM(itens) AS itens, SUM(valor_ibscbs) AS valor_ibscbs
+            FROM {RTC_ADERENCIA} GROUP BY 1, 2),
+        p AS (SELECT *, 100.0 * itens / SUM(itens) OVER (PARTITION BY cclasstrib) AS pct FROM t)
+        SELECT COALESCE(cclasstrib, '(vazia)') AS cclasstrib, LEFT(descricao, 70) AS descricao,
+               {ADERENCIA_MOTIVO} AS motivo, itens, ROUND(pct, 1) AS pct_dos_itens_da_cclasstrib,
+               ROUND(valor_ibscbs, 2) AS ibs_cbs_destacado
+        FROM p WHERE status_aderencia <> 'aderente'
+        ORDER BY itens DESC, cclasstrib LIMIT 15""", sort="itens",
+                desc="Onde corrigir primeiro: cClassTrib × motivo, com a fatia dos itens daquela cClassTrib que "
+                     "falham e o IBS/CBS destacado nesses itens (o valor que a classificação errada coloca em "
+                     "dúvida). Sem CNPJ: o detalhe por emitente fica na fato ft_nfe_item_aderencia_rtc."), 24, 8)
     return b
 
 
