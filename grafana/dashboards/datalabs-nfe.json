@@ -42,6 +42,12 @@
       "type": "link",
       "url": "/d/datalabs-pipeline-health",
       "icon": "dashboard"
+    },
+    {
+      "title": "RTC (tabelas oficiais)",
+      "type": "link",
+      "url": "/d/datalabs-rtc",
+      "icon": "dashboard"
     }
   ],
   "templating": {

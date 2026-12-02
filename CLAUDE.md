@@ -38,7 +38,8 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   LC 214 lc01→lc04a/lc04c + golden contract → lc05 gate → lc06 generation; asset `datalabs://silver/lc214`),
   `dag_rtc_ref` (daily 06:20 OR asset `datalabs://serving/lc214` emitted by `dag_rag_lc214.load_postgres`; official
   cClassTrib/NCM tables -> `ref_rtc` -> `link_lc214` (rtc03, ADR 0021) -> NF-e adherence, ADR 0019; `publish_rtc`
-  emits `datalabs://gold/rtc` -> `dag_rtc_explain`, rtc04, ADR 0022),
+  emits `datalabs://gold/rtc` -> `dag_rtc_explain`, rtc04, ADR 0022; param `source_sha` = backfill of an older
+  release, which does not publish),
   `dag_observability_health` (every 6 h), `dag_setup_infrastructure`
 - `pipelines/{anp,rfb,rag/lc214,rtc}/` — numbered scripts, one per task (`rag/lc214`: legislation RAG, ADR 0010;
   `rtc`: Receita calculator reference tables, `flyway_replay.py` rebuilds its SQLite from the Flyway scripts, ADR 0019)
@@ -49,7 +50,8 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - `apps/anp_dashboard/` — Streamlit over `gold.ag_anp_preco_posto_atual` / `ag_anp_preco_municipio_diario` as `anp_app_ro`;
   `logic.py` pure Polars (tested), `data.py` the only SQL, `app.py` layout
 - `infra/postgres/init/` — bootstrap + idempotent DDL (the single source of truth for non-dbt tables)
-- `grafana/dashboards-src/build.py` — dashboards as code → `grafana/dashboards/*.json` (`rag_lc214`: the RAG board)
+- `grafana/dashboards-src/build.py` — dashboards as code → `grafana/dashboards/*.json` (`rag_lc214`: the RAG board;
+  `rtc_referencia`: the RTC board, reads only DDL objects + the catalog)
 - `docs/case-study/lc214-rag.md` — end-to-end study guide of the LC 214 RAG (pt-BR): why each step, metric, failure mode
 - `docs/adr/` (0001–0022), `docs/runbook-rebuild.md`, `docs/nfe/README.md`, `tests/`
 
@@ -168,6 +170,10 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   derived from `pAliqEfet`, tol. 0.01 / 1 p.p.), defect `reducao_divergente` (27/27, 0 FP).
   `gold.dm_nfe_tributacao` comes from the official table (type 1, key `cst || cclasstrib`, tags nfe + rtc, empty
   when the reference is not loaded yet); seed `nfe_ref_classtrib` and its snapshot were removed.
+  Amendment 3 (time of a version): freshness from the mirror's commit date (`source_committed_at`, never `built_at`);
+  rtc02 records validity spans + the Receita's change log per version (`ctrl.rtc_carga_vigencia` / `_migracao`,
+  views `obs.v_rtc_*`) and skips only when the manifest's version is the one IN USE; `--sha` backfill. Checks
+  `rtc_source_watch_freshness`, `rtc_reference_profile_recorded`, `rtc_cclasstrib_one_day_validity`; board *RTC*.
 - **0020 Retire the ANP RAG:** "which station is cheapest" is SQL (and the Streamlit app, ADR 0016), not retrieval;
   everything it taught is in the LC 214. Removed code, DAG, 3 checks, dashboard rows, `OLLAMA_MODEL`. Data cleanup in
   `infra/postgres/init/sql/04_retire_anp_rag.sql` (drops + deletes scoped to pipeline `rag` / app `anp_assistant`).
@@ -223,7 +229,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - Cross-layer and time-based rules go in `pipelines/observability/checks.yml` (types: freshness, threshold,
   reconciliation); model contracts go in dbt tests. Guardrails per check: `timeout_s`, `cost: heavy`
   (full scans: run after their pipeline, not every 6 h), `suspended: "<reason>"` (temporary, shows in Grafana).
-  Current state: 34 checks, 0 suspended. Suspending a check needs a reason and a follow-up.
+  Current state: 37 checks, 0 suspended. Suspending a check needs a reason and a follow-up.
 
 **Database / Grafana**
 - DDL lives in `infra/postgres/init/sql/*.sql`, idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`); applied on an empty

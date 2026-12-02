@@ -1,0 +1,29 @@
+# rtc04_explain baseline (ADR 0022): the thresholds of the explain gate, from a measured run.
+# Written by `rtc04_explain --write-baseline`. Review it like a label change: a lower baseline accepts
+# a worse explainer. Rates may drop at most RTC_EXPLAIN_TOLERANCE_CASES of their n; numbers_ungrounded
+# may not grow.
+explain_version: '1'
+measured_at: '2026-12-02T02:08:45Z'
+model:
+  model: qwen2.5:3b
+  digest: 357c53fb659c
+  prompt_version: 068895572427
+rtc_sha: 0d4b073da96d
+law_version: 688c11ab8f25
+metrics:
+  explained_pct:
+    value: 94.5
+    n: 200
+  cites_bridge_pct:
+    value: 87.3
+    n: 189
+  golden_outcome_pct:
+    value: 100.0
+    n: 10
+  golden_cites_expected_pct:
+    value: 88.89
+    n: 9
+  golden_mentions_pct:
+    value: 100.0
+    n: 9
+  numbers_ungrounded: 0

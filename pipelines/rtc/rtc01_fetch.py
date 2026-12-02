@@ -22,6 +22,17 @@ Source contract (structural, like LC 214)
     * every table the pipeline reads exists, with at least CONTRACT_MIN_ROWS rows
     A rejected release is not landed and the manifest is untouched (exit 1, event `source_contract_failed`).
 
+Dates of a version (ADR 0019, amendment 3)
+    `source_committed_at` = the mirror's commit date (`git log -1 --format=%cI`): when the version became available,
+    the date the freshness of the reference is measured from. `release_date` = the date the Receita's CHANGELOG
+    gives the release, when it has one (the 1.6.1 commit's CHANGELOG stops at 1.6.0). Both go to the build report
+    and the manifest entry; rtc02 writes them to ctrl.rtc_carga.
+
+Backfill of an older release (--sha <40 hex>)
+    Builds that commit instead of the branch head and makes it `current`, so rtc02 loads it and the version history
+    (ctrl.rtc_carga) has the release the lab never saw. The next normal run sees head != current and moves forward
+    again. In the DAG: param `source_sha` (a backfill run does not emit `datalabs://gold/rtc`).
+
 Where it goes (same lake as LC 214: RTC_LAKE = s3 | file:///dir)
     landing/rtc/<sha12>/calculadora-rtc.db      the rebuilt database (read-only input of rtc02_load)
     landing/rtc/<sha12>/build_report.json       release, database version, row counts, overlaps, timings
@@ -33,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -57,6 +69,7 @@ SPARSE_PATHS = ("flyway/sql", "pom.xml", "CHANGELOG.md")
 DB_NAME = "calculadora-rtc.db"
 
 EXIT_OK, EXIT_SKIPPED, EXIT_FAILED = 0, 99, 1
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 class SourceError(Exception):
@@ -111,6 +124,20 @@ def fetch_tree(sha: str, dest: str, repo: str = REPO_URL) -> Path:
     return Path(dest)
 
 
+def commit_date(checkout: Path) -> str | None:
+    """ISO commit date of the checkout (the mirror's publication of this version); None when it cannot be read.
+
+    Metadata, never a reason to fail the step. Only a checkout with its own .git is asked: git would otherwise walk
+    up to an enclosing repository and answer with ITS date.
+    """
+    if not (Path(checkout) / ".git").exists():
+        return None
+    try:
+        return _git("log", "-1", "--format=%cI", cwd=str(checkout)).strip() or None
+    except SourceError:
+        return None
+
+
 # --------------------------------------------------------------------------- the step
 def build(checkout: Path, db_path: Path) -> dict:
     """Replay + contract. Returns the build report; raises SourceError when the release is rejected."""
@@ -128,11 +155,14 @@ def build(checkout: Path, db_path: Path) -> dict:
         problems = fr.contract_violations(con)
         if problems:
             raise SourceError("source_contract_failed", "; ".join(problems))
-        pom = checkout / "pom.xml"
+        pom, changelog = checkout / "pom.xml", checkout / "CHANGELOG.md"
+        release = fr.release_version(pom.read_text(encoding="utf-8")) if pom.exists() else None
         return {
             "scripts": n,
             "replay_s": round(time.monotonic() - t0, 2),
-            "release": fr.release_version(pom.read_text(encoding="utf-8")) if pom.exists() else None,
+            "release": release,
+            "release_date": fr.release_date(changelog.read_text(encoding="utf-8"), release) if changelog.exists() else None,
+            "source_committed_at": commit_date(checkout),
             "database_version": fr.database_version(con),
             "row_counts": fr.table_counts(con),
             "overlapping_vigencias": [list(r) for r in fr.overlapping_vigencias(con)],
@@ -142,15 +172,23 @@ def build(checkout: Path, db_path: Path) -> dict:
 
 
 def run(lake: Lake, *, force: bool = False, sha_of=upstream_sha, fetch=fetch_tree,
-        repo: str = REPO_URL, ref: str = REPO_REF) -> int:
+        repo: str = REPO_URL, ref: str = REPO_REF, sha: str | None = None) -> int:
+    """sha: build that commit (backfill of an older release) instead of the branch head."""
     step = current_step()
-    sha = sha_of(repo, ref)
+    backfill = bool(sha)
+    if backfill:
+        if not _SHA_RE.match(sha):
+            raise SourceError("invalid_sha", f"--sha needs the full 40-hex commit id, got {sha!r}")
+        log_event(logger, "backfill_requested", f"building {sha[:12]} instead of the head of {ref}", sha=sha)
+        step.label(backfill="true")
+    else:
+        sha = sha_of(repo, ref)
     manifest = lake.get_json(k_manifest(), empty_manifest())
     current = manifest.get("current") or {}
     step.label(source_sha=sha[:12], contract_version=str(fr.CONTRACT_VERSION))
     if sha == current.get("sha") and current.get("contract_version") == fr.CONTRACT_VERSION and not force:
-        log_event(logger, "source_unchanged", f"{ref} still at {sha[:12]} (contract v{fr.CONTRACT_VERSION}): "
-                  "nothing to rebuild", sha=sha)
+        where = f"{sha[:12]} is already the current version" if backfill else f"{ref} still at {sha[:12]}"
+        log_event(logger, "source_unchanged", f"{where} (contract v{fr.CONTRACT_VERSION}): nothing to rebuild", sha=sha)
         return EXIT_SKIPPED
     if sha == current.get("sha"):
         log_event(logger, "contract_changed", f"same source {sha[:12]}, contract v{current.get('contract_version')}"
@@ -171,7 +209,8 @@ def run(lake: Lake, *, force: bool = False, sha_of=upstream_sha, fetch=fetch_tre
         lake.put_json(k_report(sha), report)
 
     entry = {"sha": sha, "release": report["release"], "database_version": report["database_version"],
-             "built_at": report["built_at"], "db": k_db(sha), "contract_version": fr.CONTRACT_VERSION}
+             "built_at": report["built_at"], "db": k_db(sha), "contract_version": fr.CONTRACT_VERSION,
+             "source_committed_at": report["source_committed_at"], "release_date": report["release_date"]}
     versions = [v for v in manifest.get("versions", []) if v.get("sha") != sha] + [entry]
     previous = manifest.get("current") if (manifest.get("current") or {}).get("sha") != sha else manifest.get("previous")
     lake.put_json(k_manifest(), {"current": entry, "previous": previous, "versions": versions})
@@ -181,19 +220,22 @@ def run(lake: Lake, *, force: bool = False, sha_of=upstream_sha, fetch=fetch_tre
     step.set(scripts=report["scripts"], replay_s=report["replay_s"])
     step.label(release=report["release"] or "?", database_version=report["database_version"] or "?")
     log_event(logger, "version_landed",
-              f"release {report['release']} ({report['database_version']}, {sha[:12]}): "
-              f"{report['scripts']} scripts in {report['replay_s']}s, {rows} reference rows",
-              sha=sha, release=report["release"], database_version=report["database_version"])
+              f"release {report['release']} ({report['database_version']}, {sha[:12]}, committed "
+              f"{report['source_committed_at'] or '?'}): {report['scripts']} scripts in {report['replay_s']}s, "
+              f"{rows} reference rows",
+              sha=sha, release=report["release"], database_version=report["database_version"],
+              source_committed_at=report["source_committed_at"], release_date=report["release_date"])
     return EXIT_OK
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--force", action="store_true", help="rebuild and land even if the sha did not change")
+    ap.add_argument("--sha", default=None, help="backfill: build this commit (40 hex) instead of the branch head")
     ap.add_argument("--lake", default=None, help="'s3' (default, RTC_LAKE) or file:///dir")
     args = ap.parse_args(argv)
     try:
-        return run(lake_from_env(args.lake or os.getenv("RTC_LAKE", "s3")), force=args.force)
+        return run(lake_from_env(args.lake or os.getenv("RTC_LAKE", "s3")), force=args.force, sha=args.sha)
     except (SourceError, LakeError) as exc:
         log_event(logger, exc.event, str(exc), level=40)
         return EXIT_FAILED

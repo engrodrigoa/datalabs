@@ -24,7 +24,7 @@ and data health checks, all in Grafana).
 |---|---|---|---|---|
 | ⛽ **ANP fuel prices** | data engineering on a messy public source: late-arriving files, schema drift, incremental star schema, a serving layer for an app | `dag_dbt_anp` (weekly) | `make demo` | *ANP (combustíveis)* |
 | 🏢 **RFB CNPJ registry** | volume on a single node: tens of millions of rows streamed from ZIPs with Polars, a source that cannot be listed | `dag_rfb` → `dag_rfb_dw_dbt` | [trigger `dag_rfb`](#rfb) | *Pipeline Health* |
-| 🧾 **NF-e tax reform (IBS/CBS/IS)** | the 2026 tax reform as data: XML in SQL + dbt, batch control, SCD2, fiscal quality rules, quarantine, each item checked against the **official cClassTrib/NCM tables** of the Receita's tax calculator | `dag_nfe` (every 10 min) + `dag_rtc_ref` (daily) | `make nfe-quickstart` + `make rtc-ref` | *NF-e (IBS/CBS)* |
+| 🧾 **NF-e tax reform (IBS/CBS/IS)** | the 2026 tax reform as data: XML in SQL + dbt, batch control, SCD2, fiscal quality rules, quarantine, each item checked against the **official cClassTrib/NCM tables** of the Receita's tax calculator | `dag_nfe` (every 10 min) + `dag_rtc_ref` (daily) | `make nfe-quickstart` + `make rtc-ref` | *NF-e (IBS/CBS)* · *RTC* |
 | ⚖️ **RAG over the LC 214/2025** | AI data engineering: the tax reform law as a governed source, a deterministic citation router, retrieval and answer **gates**, token usage per call | `dag_rag_lc214` (weekly) | [AI profile](#lc214) | *RAG LC 214* |
 
 The NF-e and the LC 214 meet on the **cClassTrib** code (the tax classification every NF-e item carries). The
@@ -97,6 +97,7 @@ docker compose exec -T airflow-scheduler airflow dags trigger dag_rfb --conf '{"
 make nfe-quickstart   # Elementary tables, 2,000 notes Jan–Sep/2026 with anomalies, unpauses + triggers dag_nfe
 make nfe-stream       # then: continuous arrival, 12 batches of 200 notes, one every 5 min
 make rtc-ref          # official cClassTrib/NCM tables (Receita calculator) -> adherence of every item
+make rtc-backfill SHA=150cccbe414d4a5edea703e4f7a424af5aa222c7   # optional: release 1.6.1 into the version history
 make rtc-explain      # AI profile: why each cClassTrib has its treatment, cited from the LC 214 (~3 h the first time)
 ```
 
@@ -128,6 +129,7 @@ make urls     # the addresses again
 | *Pipeline Health* | every step green, rows loaded vs. baseline, failing checks = 0, data age |
 | *ANP (combustíveis)* | the last load (files, rows, duration), batch profile, prices by UF |
 | *NF-e (IBS/CBS)* | batches `PROCESSADO`, quarantine counts, tax totals of the gold layer |
+| *RTC (tabelas oficiais)* | version in use and how old it is, source checked < 30 h ago, what each release changed, validity today |
 | *RAG LC 214* | both gates standing (metric above its floor), false answers = 0, tokens per call |
 
 ### 5. Stop, rebuild
@@ -285,8 +287,8 @@ flowchart LR
 | Lane | |
 |---|---|
 | **Data** | simulated issuer (`gen_nfe.py`) → inbox → batch (`ctrl.nfe_lote`) → bronze via SQL (`pg_read_file`, insert-only) → dbt: `XMLTABLE` silver → participant SCD2 → gold star schema (`ft_nfe_item`, `ft_nfe_documento`, `ag_nfe_ibscbs_mensal`). Reference: the Receita's Flyway scripts (`ReceitaFederal/calculadora-rtc-regime-regular`) replayed in SQLite → `ref_rtc` → `silver.rtc_*` → `dm_nfe_tributacao` + `ft_nfe_item_aderencia_rtc` (`dag_rtc_ref`) → legal basis: `FDLG_TEXTO_CURTO` → LC 214 router → `ai.rtc_lc214_fundamento` → `gold.br_cclasstrib_lc214` / `vw_nfe_item_fundamento_lc214` → explanation: provisions + table facts → local LLM → `ai.rtc_cclasstrib_explicacao` (`dag_rtc_explain`, AI profile) |
-| **Observability** | each batch moves `CARREGADO → PROCESSADO`, rejected files are rows in `ctrl.nfe_arquivo_rejeitado`; each official table version is a row in `ctrl.rtc_carga` (sha, release, contract), a run with the same sha exits *skipped*; board *NF-e (IBS/CBS)* |
-| **Quality** | contracts on silver; custom tests (access-key and CNPJ check digits, cClassTrib × CST, header × item reconciliation of IBS/CBS bases and totals, the 2026 IBS/CBS base rule: vProd − ICMS − PIS − COFINS); business anomalies as `warn` + `store_failures` quarantine in `dq_nfe`; Elementary volume monitor; all scoped to the batch in flight. **Adherence to the official table**, one status per item: cClassTrib inexistent, out of validity, CST incompatible, NCM ineligible for the benefit, reduction % different from the official one; 5 `rtc_*` checks. **Legal basis**: citation resolved to one provision, cited provision still in force, Receita's transcription × law text; 4 `rtc_lc214_*` checks. **Explanation**: cites what it read, cites the bridge's provision, no rate without a source; 10 golden cases + human review, gate vs. a committed baseline; 2 `rtc_explain_*` checks |
+| **Observability** | each batch moves `CARREGADO → PROCESSADO`, rejected files are rows in `ctrl.nfe_arquivo_rejeitado`; each official table version is a row in `ctrl.rtc_carga` (sha, release, contract, the mirror's commit date) with its validity spans and the Receita's change log, a run with the same sha exits *skipped*, an older release can be backfilled (`make rtc-backfill`); boards *NF-e (IBS/CBS)* and *RTC* |
+| **Quality** | contracts on silver; custom tests (access-key and CNPJ check digits, cClassTrib × CST, header × item reconciliation of IBS/CBS bases and totals, the 2026 IBS/CBS base rule: vProd − ICMS − PIS − COFINS); business anomalies as `warn` + `store_failures` quarantine in `dq_nfe`; Elementary volume monitor; all scoped to the batch in flight. **Adherence to the official table**, one status per item: cClassTrib inexistent, out of validity, CST incompatible, NCM ineligible for the benefit, reduction % different from the official one; 8 `rtc_*` checks (incl. the source watch, the validity profile and one-day validities). **Legal basis**: citation resolved to one provision, cited provision still in force, Receita's transcription × law text; 4 `rtc_lc214_*` checks. **Explanation**: cites what it read, cites the bridge's provision, no rate without a source; 10 golden cases + human review, gate vs. a committed baseline; 2 `rtc_explain_*` checks |
 
 * **SQL + dbt only:** ingestion is a PL/pgSQL function and parsing is `XMLTABLE` in dbt. Python only orchestrates and
   simulates the source system. The XML is validated against the official XSDs (IBS/CBS/IS groups, alphanumeric CNPJ).
@@ -424,6 +426,7 @@ sweep) and `suspended: "<reason>"` (recorded as `skipped` with the reason, visib
 | **Logs Explorer** | filter by DAG / level / event / free text, parsed JSON events and raw logs |
 | **ANP (combustíveis)** | every load (files, rows, duration, slowest tasks) · batch profile per load · health checks incl. suspended ones · dbt tests · weekly prices by UF |
 | **NF-e (IBS/CBS)** | batches (`ctrl.nfe_lote`), quarantine, dbt/Elementary tests, tax performance of the gold layer, legal basis (references resolved, cited provisions revoked, transcription × law) |
+| **RTC (tabelas oficiais)** | freshness of the version in use (mirror commit) and of the source watch · version history and every collection · what a release changed (rows per table, the Receita's change log) · size of every RTC relation by layer · validity of the data evaluated today · rtc checks and dbt tests · steps and DAG runs |
 | **RAG LC 214** | is the gate standing? lc05 retrieval and lc06 answer gates (metric × floor, minimum margin), false answers (ceiling 0), data contract per step, health checks, verdict/text drift, latency, tokens per call |
 
 Grafana reads Postgres through a **read-only role** (`grafana_ro`), and Airflow metadata lives in its own database.
@@ -533,7 +536,8 @@ and [0007](docs/adr/0007-rag-incremental-embeddings.md) (incremental embeddings)
 **AI: the LC 214 RAG (focus)**
 - [x] NF-e × LC 214 bridge: each official cClassTrib's legal reference resolved into provisions by the router, no LLM ([ADR 0021](docs/adr/0021-cclasstrib-lc214-bridge.md))
 - [x] Why each cClassTrib has its treatment: the local LLM explains it from the bridge's provisions, citing the law ([ADR 0022](docs/adr/0022-cclasstrib-explanation.md))
-- [ ] Explanation baseline from the first full lab run (`rtc04_explain --write-baseline`); NF-e item → explanation join in dbt
+- [x] Explanation measured on the real model and accepted against a criterion fixed beforehand: 94.5% explained, 0 rates without source, golden 10/10 approved ([ADR 0022](docs/adr/0022-cclasstrib-explanation.md))
+- [ ] NF-e item → explanation join in dbt
 - [ ] Answer generation to its acceptance bar (2/9 → 3/9 measured, ADR 0015): fiscal → legal glossary, labelled context lines, full golden run on the lambda server
 - [ ] Retrieval quality: hybrid search (Postgres full-text + vectors with reciprocal rank fusion) against the fiscal vocabulary gap, a similarity threshold that answers "not in the law"
 - [ ] Answer-level evaluation (faithfulness) next to the citation check

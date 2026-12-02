@@ -210,3 +210,142 @@ def test_manifest_without_contract_version_is_v1_and_rebuilds(tmp_path, monkeypa
     lake.put_json(rtc01.k_manifest(), {"current": {"sha": sha, "db": rtc01.k_db(sha)}, "previous": None,
                                        "versions": [{"sha": sha}]})
     assert rtc01.run(lake, sha_of=lambda *_: sha, fetch=fake_fetch) == rtc01.EXIT_OK
+
+
+# --------------------------------------------------------------------------- the time of a version (amendment 3)
+CHANGELOG = """# Changelog
+
+## [1.7.2] - 2026-11-18
+### Corrigido
+- arredondamento
+
+## [1.7.1] - 2026-11-18
+
+## [1.6.0] - 2026-10-13
+"""
+
+
+def test_release_date_reads_the_release_entry_only():
+    assert fr.release_date(CHANGELOG, "1.7.2") == "2026-11-18"
+    assert fr.release_date(CHANGELOG, "1.6.0") == "2026-10-13"
+    # the 1.6.1 commit ships a CHANGELOG that stops at 1.6.0: no date, never the neighbour's
+    assert fr.release_date(CHANGELOG, "1.6.1") is None
+    assert fr.release_date(CHANGELOG, None) is None
+
+
+def _timed_db(tmp_path):
+    db = tmp_path / "rtc.db"
+    fr.replay(scripts(), db)
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE CLASSIFICACAO_TRIBUTARIA ADD COLUMN CLTR_DATA_ATUALIZACAO TEXT")
+    con.execute("UPDATE CLASSIFICACAO_TRIBUTARIA SET CLTR_DATA_ATUALIZACAO = '2026-10-0' || CLTR_ID")
+    # a withdrawn classification (start = end), as 220001-220003 in releases 1.6.1 and 1.7.2
+    con.execute("INSERT INTO CLASSIFICACAO_TRIBUTARIA VALUES (4, '220001', 1, '2026-01-01', '2026-01-01', 1, NULL)")
+    con.execute("CREATE TABLE PERCENTUAL_REDUCAO (PERE_ID INTEGER, PERE_INICIO_VIGENCIA TEXT, PERE_FIM_VIGENCIA TEXT)")
+    con.execute("INSERT INTO PERCENTUAL_REDUCAO VALUES (1, '2026-01-01 00:00:00', NULL), (2, '2026-01-01', NULL)")
+    return con
+
+
+def test_validity_spans_group_by_start_and_end(tmp_path):
+    con = _timed_db(tmp_path)
+    assert fr.validity_spans(con) == [
+        ("CLASSIFICACAO_TRIBUTARIA", "2026-01-01", None, 2),
+        ("CLASSIFICACAO_TRIBUTARIA", "2026-01-01", "2026-01-01", 1),
+        ("CLASSIFICACAO_TRIBUTARIA", "2027-01-01", None, 1),
+        ("PERCENTUAL_REDUCAO", "2026-01-01", None, 2),          # '2026-01-01 00:00:00' and '2026-01-01': one day
+    ]
+    assert fr.validity_spans(con, ["TRIBUTO", "NCM_APLICAVEL"]) == []   # no validity column / not in this db
+
+
+def test_validity_spans_merge_spellings_of_the_same_day(tmp_path):
+    con = _timed_db(tmp_path)
+    rows = [s for s in fr.validity_spans(con) if s[0] == "PERCENTUAL_REDUCAO"]
+    assert len(rows) == 1, "the same start written two ways must be one span"
+
+
+def test_migrations_and_latest_row_update(tmp_path):
+    con = _timed_db(tmp_path)
+    assert fr.migrations(con) == [("V0002", None, None), ("V0010", None, None)]   # fixture: no date/description
+    con.execute("ALTER TABLE VERSAO_BASE_DADO ADD COLUMN VRBD_DATA TEXT")
+    con.execute("ALTER TABLE VERSAO_BASE_DADO ADD COLUMN VRBD_DESCRICAO TEXT")
+    con.execute("UPDATE VERSAO_BASE_DADO SET VRBD_DATA = '2026-11-09 00:00:00', VRBD_DESCRICAO = 'Nova tabela'")
+    assert fr.migrations(con)[-1] == ("V0010", "2026-11-09", "Nova tabela")
+    assert fr.latest_row_update(con) == "2026-10-03"    # row 4 was inserted unstamped
+    con.execute("ALTER TABLE CLASSIFICACAO_TRIBUTARIA DROP COLUMN CLTR_DATA_ATUALIZACAO")
+    assert fr.latest_row_update(con) is None
+
+
+def test_commit_date_only_from_the_checkout_own_git(tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert rtc01.commit_date(plain) is None             # no .git: never the date of an enclosing repository
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "GIT_COMMITTER_DATE": "2026-11-19T20:05:12-03:00", "GIT_AUTHOR_DATE": "2026-11-19T20:05:12-03:00",
+           "PATH": __import__("os").environ["PATH"]}
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "release"], check=True, env=env)
+    assert rtc01.commit_date(repo) == "2026-11-19T20:05:12-03:00"
+
+
+def test_rtc01_records_the_release_date_from_the_changelog(tmp_path, monkeypatch):
+    monkeypatch.setattr(fr, "CONTRACT_MIN_ROWS", {"CLASSIFICACAO_TRIBUTARIA": 1, "VERSAO_BASE_DADO": 1})
+    lake = LocalLake(str(tmp_path / "lake"))
+
+    def fetch_with_changelog(sha, dest, repo):
+        out = fake_fetch(sha, dest, repo)
+        (out / "CHANGELOG.md").write_text("## [9.9.9] - 2026-11-18\n", encoding="utf-8")
+        return out
+
+    assert rtc01.run(lake, sha_of=lambda *_: "1" * 40, fetch=fetch_with_changelog) == rtc01.EXIT_OK
+    current = lake.get_json(rtc01.k_manifest())["current"]
+    assert current["release_date"] == "2026-11-18"
+    assert current["source_committed_at"] is None       # fake checkout has no .git
+    assert lake.get_json(rtc01.k_report("1" * 40))["release_date"] == "2026-11-18"
+
+
+def test_rtc01_backfill_builds_the_given_sha_and_the_head_moves_forward_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(fr, "CONTRACT_MIN_ROWS", {"CLASSIFICACAO_TRIBUTARIA": 1, "VERSAO_BASE_DADO": 1})
+    lake = LocalLake(str(tmp_path / "lake"))
+    head, old = "a1" * 20, "b2" * 20
+
+    def no_ls_remote(*_):
+        raise AssertionError("a backfill must not ask for the branch head")
+
+    assert rtc01.run(lake, sha_of=lambda *_: head, fetch=fake_fetch) == rtc01.EXIT_OK
+    assert rtc01.run(lake, sha_of=no_ls_remote, fetch=fake_fetch, sha=old) == rtc01.EXIT_OK
+    manifest = lake.get_json(rtc01.k_manifest())
+    assert manifest["current"]["sha"] == old and manifest["previous"]["sha"] == head
+    assert rtc01.run(lake, sha_of=no_ls_remote, fetch=fake_fetch, sha=old) == rtc01.EXIT_SKIPPED
+    # the next normal run sees head != current and lands the head again
+    assert rtc01.run(lake, sha_of=lambda *_: head, fetch=fake_fetch) == rtc01.EXIT_OK
+    assert lake.get_json(rtc01.k_manifest())["current"]["sha"] == head
+
+
+@pytest.mark.parametrize("bad", ["150cccb", "X" * 40, "150cccbe414d4a5edea703e4f7a424af5aa222c7; rm -rf /"])
+def test_rtc01_backfill_needs_a_full_sha(tmp_path, bad):
+    with pytest.raises(rtc01.SourceError) as exc:
+        rtc01.run(LocalLake(str(tmp_path / "lake")), sha=bad, fetch=fake_fetch)
+    assert exc.value.event == "invalid_sha"
+
+
+@pytest.mark.parametrize("in_use,force,expected", [
+    (None, False, True),                                 # nothing loaded yet
+    (("a" * 40, 2), False, False),                       # the manifest's version is the one in use: skip
+    (("a" * 40, 2), True, True),                         # --force reloads it
+    (("a" * 40, 1), False, True),                        # same sha, new contract
+    (("b" * 40, 2), False, True),                        # after a backfill: the head was loaded before, not in use
+])
+def test_rtc02_loads_unless_the_version_is_already_in_use(in_use, force, expected):
+    assert rtc02.should_load(in_use, "a" * 40, 2, force) is expected
+
+
+def test_migrations_drop_dates_stamped_by_the_replay(tmp_path):
+    """V0008-V0012 insert VRBD_DATA = datetime('now'): the build's clock is not a date of the Receita."""
+    con = _timed_db(tmp_path)
+    con.execute("ALTER TABLE VERSAO_BASE_DADO ADD COLUMN VRBD_DATA TEXT")
+    con.execute("UPDATE VERSAO_BASE_DADO SET VRBD_DATA = '2026-11-25 01:28:50' WHERE VRBD_VERSAO_BASE_DADO = 'V0002'")
+    con.execute("UPDATE VERSAO_BASE_DADO SET VRBD_DATA = '2026-11-09 00:00:00' WHERE VRBD_VERSAO_BASE_DADO = 'V0010'")
+    assert fr.migrations(con) == [("V0002", None, None), ("V0010", "2026-11-09", None)]

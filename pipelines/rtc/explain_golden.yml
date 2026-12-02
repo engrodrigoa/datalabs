@@ -19,7 +19,7 @@ cases:
     why: reduced 60% (insumos agropecuários, Anexo IX); the anchor is a whole article
     expected: [lc214-2025:art-138]
     mentions: [60]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: be43ae2da6cd, note: "art. 138, 60% for the Anexo IX inputs: correct"}
 
   - id: explain-02
     cclasstrib: "200025"
@@ -27,7 +27,7 @@ cases:
     why: one classification, two treatments (CBS zero, IBS reduced 60%, ProUni)
     expected: [lc214-2025:art-308]
     mentions: [60]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: a89a28034cce, note: "CBS zero well grounded in art. 308; the IBS 60% is stated from the table's facts, not from a provision shown (art. 308 is CBS only)"}
 
   - id: explain-03
     cclasstrib: "200052"
@@ -35,14 +35,14 @@ cases:
     why: reduced 30% (profissões intelectuais); the reference is a range ("Art. 127, I a XVIII", 18 incisos)
     expected: [lc214-2025:art-127]
     mentions: [30]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: f559f0c92ed9, note: "art. 127, 30% for the intellectual professions: correct"}
 
   - id: explain-04
     cclasstrib: "200010"
     grupo: IBSCBS
     why: rate zero (medicamentos para a administração pública); the reference is a list ("§ 1º, I e II")
     expected: [lc214-2025:art-146:par-1:inc-I, lc214-2025:art-146:par-1:inc-II]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: f293d3cf10c2, note: "says \"incisos I e II do § 1º\" but describes and cites only inciso I"}
 
   - id: explain-05
     cclasstrib: "410002"
@@ -50,21 +50,21 @@ cases:
     why: not levied (transferência entre estabelecimentos do mesmo contribuinte); the "matriz/filial" vocabulary
       that the RAG's retrieval misses (content-03) comes here from the bridge
     expected: [lc214-2025:art-6:inc-II]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: 7e98b735d1bc, note: "art. 6º, II, transfer between establishments (matriz/filial): correct"}
 
   - id: explain-06
     cclasstrib: "410027"
     grupo: IBSCBS
     why: the reference is ambiguous in the source ("Art. 80 II"); the bridge resolved it by the transcription
     expected: [lc214-2025:art-80:par-1:inc-II]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: 23ed753e17e0, note: "coherent, but mixes § 1º and § 1º-A (the source's own ambiguity, \"Art. 80 II\"); loose conclusion"}
 
   - id: explain-07
     cclasstrib: "220001"
     grupo: IBSCBS
     why: fixed rate (incorporação imobiliária); the Receita's transcription diverges from the law served
     expected: [lc214-2025:art-485:inc-I]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: e12c0ed13627, note: "content right (2.08% is inciso I, § 1º excludes any other incidence) but cites the whole article, not inciso I: cites expected false, as designed"}
 
   - id: explain-08
     cclasstrib: "515001"
@@ -72,18 +72,18 @@ cases:
     why: deferral with a 60% reduction; same article as explain-01, a different paragraph (precision of the citation)
     expected: [lc214-2025:art-138:par-2]
     mentions: [60]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: 926441989bbf, note: "art. 138, § 2º is the deferral of the inputs (checked against the law): correct"}
 
   - id: explain-09
     cclasstrib: "000001"
     grupo: IS
     why: Imposto Seletivo (primeiro fornecimento); the same code means something else in IBS/CBS (explain-10)
     expected: [lc214-2025:art-412:inc-I]
-    review: {verdict: pending}
+    review: {verdict: ok, sha: ab7a7bc54404, note: "art. 412, I, IS taxable event: correct; the last sentence is redundant"}
 
   - id: explain-10
     cclasstrib: "000001"
     grupo: IBSCBS
     why: Regra Geral, no provision linked, so a fixed text and no LLM call
     outcome: no_anchor
-    review: {verdict: pending}
+    review: {verdict: ok, sha: 00f24b16cede, note: "no_anchor: fixed text, no LLM call: correct behaviour"}
