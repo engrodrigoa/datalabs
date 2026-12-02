@@ -1,7 +1,7 @@
 {
   "uid": "datalabs-rtc",
   "title": "DataLabs · RTC (tabelas oficiais)",
-  "description": "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019): frescor da versão em uso e da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência dos dados, testes e checks. Lê só objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o catálogo do Postgres.",
+  "description": "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019). Pipeline (linhas 1-5): frescor da versão em uso e da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência dos dados, testes e checks, lendo objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o catálogo do Postgres. Analytics (linha 6): a aderência dos itens de NF-e à tabela oficial, do gold.",
   "tags": [
     "datalabs",
     "rtc",
@@ -80,14 +80,14 @@
       "title": "Como ler",
       "options": {
         "mode": "markdown",
-        "content": "**Duas idades, duas perguntas.** *Versão publicada há* = idade da tabela em uso, contada do commit do espelho da Receita: sobe enquanto a Receita não publica (alerta acima de 45 dias). *Fonte verificada há* = quando o pipeline perguntou à fonte pela última vez (alerta acima de 30 h, DAG diária). Tabela velha com fonte verificada ontem = a Receita não publicou; fonte sem verificação = o pipeline parou de olhar. **Vigência** é a data do próprio dado (quando cada cClassTrib vale), avaliada hoje. Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · *[qualidade]* o dado está certo?"
+        "content": "**Duas idades, duas perguntas.** *Versão publicada há* = idade da tabela em uso, contada do commit do espelho da Receita: sobe enquanto a Receita não publica (alerta acima de 45 dias). *Fonte verificada há* = quando o pipeline perguntou à fonte pela última vez (alerta acima de 30 h, DAG diária). Tabela velha com fonte verificada ontem = a Receita não publicou; fonte sem verificação = o pipeline parou de olhar. **Vigência** é a data do próprio dado (quando cada cClassTrib vale), avaliada hoje. **Aderência** (linha 6) é o uso da tabela: os itens de NF-e seguem a classificação oficial? Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · *[qualidade]* o dado está certo? · *[analytics]* o que o dado responde"
       },
       "id": 1,
       "gridPos": {
         "x": 0,
         "y": 0,
         "w": 24,
-        "h": 3
+        "h": 4
       }
     },
     {
@@ -97,7 +97,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 3,
+        "y": 4,
         "w": 24,
         "h": 1
       },
@@ -174,7 +174,7 @@
       "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -255,7 +255,7 @@
       "id": 4,
       "gridPos": {
         "x": 4,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -329,7 +329,7 @@
       "id": 5,
       "gridPos": {
         "x": 8,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -394,7 +394,7 @@
       "id": 6,
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -459,7 +459,7 @@
       "id": 7,
       "gridPos": {
         "x": 16,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -524,7 +524,7 @@
       "id": 8,
       "gridPos": {
         "x": 20,
-        "y": 4,
+        "y": 5,
         "w": 4,
         "h": 4
       }
@@ -536,7 +536,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 9,
         "w": 24,
         "h": 1
       },
@@ -600,7 +600,7 @@
       "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 10,
         "w": 24,
         "h": 7
       }
@@ -700,7 +700,7 @@
       "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 17,
         "w": 12,
         "h": 9
       }
@@ -776,7 +776,7 @@
       "id": 12,
       "gridPos": {
         "x": 12,
-        "y": 16,
+        "y": 17,
         "w": 12,
         "h": 9
       }
@@ -899,7 +899,7 @@
       "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 25,
+        "y": 26,
         "w": 24,
         "h": 5
       }
@@ -911,7 +911,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 31,
         "w": 24,
         "h": 1
       },
@@ -977,7 +977,7 @@
       "id": 15,
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 32,
         "w": 6,
         "h": 4
       }
@@ -1042,7 +1042,7 @@
       "id": 16,
       "gridPos": {
         "x": 6,
-        "y": 31,
+        "y": 32,
         "w": 6,
         "h": 4
       }
@@ -1107,7 +1107,7 @@
       "id": 17,
       "gridPos": {
         "x": 12,
-        "y": 31,
+        "y": 32,
         "w": 6,
         "h": 4
       }
@@ -1172,7 +1172,7 @@
       "id": 18,
       "gridPos": {
         "x": 18,
-        "y": 31,
+        "y": 32,
         "w": 6,
         "h": 4
       }
@@ -1260,7 +1260,7 @@
       "id": 19,
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 36,
         "w": 24,
         "h": 10
       }
@@ -1358,7 +1358,7 @@
       "id": 20,
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 46,
         "w": 12,
         "h": 8
       }
@@ -1491,7 +1491,7 @@
       "id": 21,
       "gridPos": {
         "x": 12,
-        "y": 45,
+        "y": 46,
         "w": 12,
         "h": 8
       }
@@ -1572,7 +1572,7 @@
       "id": 22,
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 54,
         "w": 24,
         "h": 8
       }
@@ -1584,7 +1584,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 62,
         "w": 24,
         "h": 1
       },
@@ -1650,7 +1650,7 @@
       "id": 24,
       "gridPos": {
         "x": 0,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -1715,7 +1715,7 @@
       "id": 25,
       "gridPos": {
         "x": 4,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -1791,7 +1791,7 @@
       "id": 26,
       "gridPos": {
         "x": 8,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -1856,7 +1856,7 @@
       "id": 27,
       "gridPos": {
         "x": 12,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -1926,7 +1926,7 @@
       "id": 28,
       "gridPos": {
         "x": 16,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -2002,7 +2002,7 @@
       "id": 29,
       "gridPos": {
         "x": 20,
-        "y": 62,
+        "y": 63,
         "w": 4,
         "h": 4
       }
@@ -2065,7 +2065,7 @@
       "id": 30,
       "gridPos": {
         "x": 0,
-        "y": 66,
+        "y": 67,
         "w": 14,
         "h": 8
       }
@@ -2128,7 +2128,7 @@
       "id": 31,
       "gridPos": {
         "x": 14,
-        "y": 66,
+        "y": 67,
         "w": 10,
         "h": 8
       }
@@ -2140,7 +2140,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 74,
+        "y": 75,
         "w": 24,
         "h": 1
       },
@@ -2210,7 +2210,7 @@
       "id": 33,
       "gridPos": {
         "x": 0,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2279,7 +2279,7 @@
       "id": 34,
       "gridPos": {
         "x": 4,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2348,7 +2348,7 @@
       "id": 35,
       "gridPos": {
         "x": 8,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2417,7 +2417,7 @@
       "id": 36,
       "gridPos": {
         "x": 12,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2486,7 +2486,7 @@
       "id": 37,
       "gridPos": {
         "x": 16,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2555,7 +2555,7 @@
       "id": 38,
       "gridPos": {
         "x": 20,
-        "y": 75,
+        "y": 76,
         "w": 4,
         "h": 4
       }
@@ -2700,7 +2700,7 @@
       "id": 39,
       "gridPos": {
         "x": 0,
-        "y": 79,
+        "y": 80,
         "w": 12,
         "h": 9
       }
@@ -2833,7 +2833,7 @@
       "id": 40,
       "gridPos": {
         "x": 12,
-        "y": 79,
+        "y": 80,
         "w": 12,
         "h": 9
       }
@@ -2966,7 +2966,7 @@
       "id": 41,
       "gridPos": {
         "x": 0,
-        "y": 88,
+        "y": 89,
         "w": 12,
         "h": 8
       }
@@ -3047,7 +3047,7 @@
       "id": 42,
       "gridPos": {
         "x": 12,
-        "y": 88,
+        "y": 89,
         "w": 12,
         "h": 8
       }
@@ -3180,9 +3180,427 @@
       "id": 43,
       "gridPos": {
         "x": 0,
-        "y": 96,
+        "y": 97,
         "w": 24,
         "h": 6
+      }
+    },
+    {
+      "id": 44,
+      "type": "row",
+      "title": "6 · Aderência — as NF-e seguem a classificação oficial? (gold.ag_nfe_aderencia_rtc_mensal) [analytics]",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 103,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Itens aderentes",
+      "description": "Itens de NF-e cuja cClassTrib existe, está vigente na emissão, combina com o CST, aceita o NCM e declara a redução oficial (ADR 0019). Resultado de negócio, não saúde da carga: a massa sintética planta erros de propósito, então 100% não é a meta aqui. Todo o período carregado.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT 100.0 * SUM(itens) FILTER (WHERE status_aderencia = 'aderente') / NULLIF(SUM(itens), 0) FROM gold.ag_nfe_aderencia_rtc_mensal"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 45,
+      "gridPos": {
+        "x": 0,
+        "y": 104,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Itens não aderentes por motivo e mês de emissão",
+      "description": "O primeiro motivo que falha, na ordem das regras: sem cClassTrib → inexistente → fora de vigência → CST incompatível → NCM inelegível → redução divergente. Mês da emissão da nota; amplie o período do board para ver meses mais antigos.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT mes_emissao::timestamp AS time, CASE status_aderencia WHEN 'sem_cclasstrib' THEN 'sem cClassTrib' WHEN 'cclasstrib_inexistente' THEN 'cClassTrib inexistente' WHEN 'cclasstrib_fora_vigencia' THEN 'fora de vigência' WHEN 'cst_incompativel' THEN 'CST incompatível' WHEN 'ncm_inelegivel' THEN 'NCM inelegível' WHEN 'reducao_divergente' THEN 'redução divergente' ELSE status_aderencia END AS metric, SUM(itens) AS value FROM gold.ag_nfe_aderencia_rtc_mensal WHERE status_aderencia <> 'aderente' GROUP BY 1, 2 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 70,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "axisPlacement": "auto",
+            "gradientMode": "none",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "noValue": "no data yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CST incompatível"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3274D9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "NCM inelegível"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#A352CC"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "redução divergente"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00B5D8"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "sem cClassTrib"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8AB8FF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cClassTrib inexistente"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#1F3F8F"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fora de vigência"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#DEB6F2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 46,
+      "gridPos": {
+        "x": 6,
+        "y": 104,
+        "w": 18,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "cClassTrib com mais itens não aderentes",
+      "description": "Onde corrigir primeiro: cClassTrib × motivo, com a fatia dos itens daquela cClassTrib que falham e o IBS/CBS destacado nesses itens (o valor que a classificação errada coloca em dúvida). Sem CNPJ: o detalhe por emitente fica na fato ft_nfe_item_aderencia_rtc.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH t AS ( SELECT cclasstrib, status_aderencia, MAX(cclasstrib_descricao) AS descricao, SUM(itens) AS itens, SUM(valor_ibscbs) AS valor_ibscbs FROM gold.ag_nfe_aderencia_rtc_mensal GROUP BY 1, 2), p AS (SELECT *, 100.0 * itens / SUM(itens) OVER (PARTITION BY cclasstrib) AS pct FROM t) SELECT COALESCE(cclasstrib, '(vazia)') AS cclasstrib, LEFT(descricao, 70) AS descricao, CASE status_aderencia WHEN 'sem_cclasstrib' THEN 'sem cClassTrib' WHEN 'cclasstrib_inexistente' THEN 'cClassTrib inexistente' WHEN 'cclasstrib_fora_vigencia' THEN 'fora de vigência' WHEN 'cst_incompativel' THEN 'CST incompatível' WHEN 'ncm_inelegivel' THEN 'NCM inelegível' WHEN 'reducao_divergente' THEN 'redução divergente' ELSE status_aderencia END AS motivo, itens, ROUND(pct, 1) AS pct_dos_itens_da_cclasstrib, ROUND(valor_ibscbs, 2) AS ibs_cbs_destacado FROM p WHERE status_aderencia <> 'aderente' ORDER BY itens DESC, cclasstrib LIMIT 15"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "success": {
+                        "text": "✔ success",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "pass": {
+                        "text": "✔ pass",
+                        "color": "green",
+                        "index": 1
+                      },
+                      "skipped": {
+                        "text": "⏭ skipped",
+                        "color": "text",
+                        "index": 2
+                      },
+                      "running": {
+                        "text": "▶ running",
+                        "color": "blue",
+                        "index": 3
+                      },
+                      "warn": {
+                        "text": "▲ warn",
+                        "color": "yellow",
+                        "index": 4
+                      },
+                      "stale": {
+                        "text": "⏸ stale",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "error": {
+                        "text": "✖ error",
+                        "color": "red",
+                        "index": 6
+                      },
+                      "fail": {
+                        "text": "✖ fail",
+                        "color": "red",
+                        "index": 7
+                      },
+                      "failed": {
+                        "text": "✖ failed",
+                        "color": "red",
+                        "index": 8
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pct_dos_itens_da_cclasstrib"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ibs_cbs_destacado"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyBRL"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        },
+        "sortBy": [
+          {
+            "displayName": "itens",
+            "desc": true
+          }
+        ]
+      },
+      "id": 47,
+      "gridPos": {
+        "x": 0,
+        "y": 112,
+        "w": 24,
+        "h": 8
       }
     }
   ]

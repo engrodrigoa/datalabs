@@ -67,8 +67,10 @@ COMMENT ON TABLE ctrl.rtc_carga_migracao IS
     'VERSAO_BASE_DADO of each RTC version loaded: the Receita''s own change log (ADR 0019 amendment 3).';
 
 -- ---------------------------------------------------------------------------------------- views for Grafana
--- The RTC board reads only DDL objects (these views, ctrl.*, audit.*, elementary.*, the catalog), never ref_rtc
--- (created by rtc02) nor the dbt models: every panel works on a fresh clone and in the CI dashboard SQL test.
+-- The pipeline rows of the RTC board (1-5) read only DDL objects (these views, ctrl.*, audit.*, elementary.*, the
+-- catalog), never ref_rtc (created by rtc02) nor the dbt models: they work on a fresh clone and in the CI dashboard
+-- SQL test. Row 6 (Aderência, analytics) reads gold.ag_nfe_aderencia_rtc_mensal, a product of the pipeline that only
+-- exists after rtc01/rtc02 + dbt tag:rtc: listed as LAB_ONLY in tests/test_dashboards_sql.py (skipped where absent).
 
 -- One row per version loaded. in_use = the version ref_rtc holds now (latest load); previous = the load before.
 CREATE OR REPLACE VIEW obs.v_rtc_carga AS
