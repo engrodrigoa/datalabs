@@ -39,7 +39,7 @@ import polars as pl
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
-from pipelines.commons.ai.embeddings import MODEL_NAME, PASSAGE_PREFIX  # noqa: E402
+from pipelines.commons.ai.embeddings import MODEL_NAME, MODEL_REVISION, PASSAGE_PREFIX  # noqa: E402
 from pipelines.commons.logger import get_logger, log_event  # noqa: E402
 from pipelines.observability import current_step  # noqa: E402
 from pipelines.rag.lc214.lake import Lake, LakeError, k_manifest, k_silver, lake_from_env  # noqa: E402
@@ -73,7 +73,7 @@ def load_counter(method: str = os.getenv("LC214_TOKENS", "auto")):
             from transformers import AutoTokenizer
 
             transformers.logging.set_verbosity_error()               # no "sequence longer than 512" noise
-            tok = AutoTokenizer.from_pretrained(MODEL_NAME)
+            tok = AutoTokenizer.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
             return (lambda t: len(tok(PASSAGE_PREFIX + t, add_special_tokens=True)["input_ids"])), "tokenizer"
         except Exception as exc:
             if method == "tokenizer":

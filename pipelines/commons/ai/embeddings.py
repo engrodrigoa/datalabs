@@ -13,7 +13,20 @@ from __future__ import annotations
 
 import os
 
-MODEL_NAME = os.getenv("RAG_EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
+DEFAULT_MODEL = "intfloat/multilingual-e5-small"
+# The Hugging Face commit the lab's vectors were built with (checked 2026-12-04 against the hf_cache volume:
+# refs/main = this sha). Pinned so a fresh clone downloads the same weights and tokenizer, not whatever `main` is.
+DEFAULT_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+MODEL_NAME = os.getenv("RAG_EMBEDDING_MODEL", DEFAULT_MODEL)
+
+
+def model_revision(name: str = MODEL_NAME) -> str | None:
+    """The pinned revision: RAG_EMBEDDING_REVISION wins; the default model has its own pin; another model, None
+    (its `main`), until someone pins it."""
+    return os.getenv("RAG_EMBEDDING_REVISION") or (DEFAULT_REVISION if name == DEFAULT_MODEL else None)
+
+
+MODEL_REVISION = model_revision()
 
 # e5 models expect these prefixes (asymmetric retrieval: short query x longer passage)
 QUERY_PREFIX = "query: "
@@ -29,7 +42,7 @@ def load_model(name: str = MODEL_NAME):
         torch.set_num_threads(int(threads))
     from sentence_transformers import SentenceTransformer
 
-    return SentenceTransformer(name)
+    return SentenceTransformer(name, revision=model_revision(name))
 
 
 def model_dim(model) -> int:

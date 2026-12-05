@@ -25,7 +25,7 @@ data health checks, all in Grafana).
 | 🏢 **RFB CNPJ registry** | volume on a single node: tens of millions of rows streamed from ZIPs with Polars, resumable, from a source that cannot be listed | [rfb.md](docs/products/rfb.md) |
 | 🧾 **NF-e tax reform DW** | the 2026 tax reform (IBS/CBS/IS) in SQL + dbt: batch control, SCD2, fiscal quality rules, quarantine | [nfe.md](docs/products/nfe.md) |
 | 📋 **RTC official tables** | a regulation as a versioned source: the Receita's cClassTrib/NCM tables loaded by commit, and every NF-e item checked against them | [rtc.md](docs/products/rtc.md) |
-| ⚖️ **RAG over the LC 214** | AI data engineering: the tax reform law as a governed source, a deterministic citation router, retrieval and answer gates | [lc214-rag.md](docs/products/lc214-rag.md) |
+| ⚖️ **RAG over the LC 214** | AI data engineering: the tax reform law as a governed source, a deterministic citation router, gated answers served online and in batch | [lc214-rag.md](docs/products/lc214-rag.md) |
 
 Every product is planned in the same three lanes, and each product page is written that way:
 
@@ -54,13 +54,29 @@ official table ── legal ref ──▶ bridge (router, no LLM)
 NCM, 63/63 incoherent codes and 27/27 divergent reductions found, **0 false positives**; 236 of 236 citations of a
 provision in the official table linked to the law.
 
-### AI: the LC 214
+![RTC adherence of the NF-e items](docs/images/rtc-adherence.png)
 
-An auditor's question is answered from the law or refused, and every refusal names the barrier that decided it.
-**False answers have a ceiling of 0**; refusals of answerable questions are measured as the cost. A router sends
-citations to SQL and questions to vectors, and two gates (retrieval and answer) judge every run against a committed
-baseline. Every LLM call is a row with its tokens. Details, numbers and what still fails:
-[lc214-rag.md](docs/products/lc214-rag.md).
+*RTC board, row 7: 99.7% of the items adherent. The motives per month follow the defects the generator injected in each batch: they are the answer key, not real errors.*
+
+### AI: one capability, two ways of serving it
+
+The law becomes text an auditor can verify: every statement cites a provision the model was shown, or the system
+says "não consta". The model is small, local and frozen (`qwen2.5:3b` on CPU); only the way the context reaches it
+changes:
+
+| Mode | Context comes from | Measured |
+|---|---|---|
+| **Online** (question → answer) | a router, then vector search over the law | 2 of 9 answered, **0 invented** (bar: 3/9, not met) |
+| **Batch** (one explanation per official cClassTrib) | data: the provisions the RTC bridge linked, no search | **94.5% explained, 0 numbers without source**, 10/10 golden approved |
+
+Same model, same barriers, so the difference isolates one variable: **retrieval**. The retrieval gate shows it
+upstream (the auditor's phrasings reach the right provision less often than the law's own wording: 0.32 × 0.48), so
+the next step is a fiscal → legal glossary, not a bigger model. Gates against committed baselines, a ceiling of 0
+false answers and every LLM call as a row with its tokens: [lc214-rag.md](docs/products/lc214-rag.md).
+
+![RAG LC 214 gates](docs/images/rag-lc214-gates.png)
+
+*RAG board, row 1: both gates standing against their baselines, 0 false answers. Rows 1–6 are the online mode, row 7 the batch mode.*
 
 ---
 

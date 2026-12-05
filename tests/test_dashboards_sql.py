@@ -21,7 +21,7 @@ DASHBOARDS = sorted((Path(__file__).resolve().parents[1] / "grafana" / "dashboar
 DSN = {"dw": os.getenv("DASHBOARD_SQL_DSN_DW"), "airflow_meta": os.getenv("DASHBOARD_SQL_DSN_AIRFLOW")}
 
 # dbt tag:rtc reads ref_rtc, which only rtc01 (git + Flyway replay of the Receita's repo) and rtc02 create: the CI
-# does not fetch an external repo on every PR, so these never exist there (RTC board, row 6 "Aderência").
+# does not fetch an external repo on every PR, so these never exist there (RTC board, row 7 "Aderência").
 LAB_ONLY = ("gold.ag_nfe_aderencia_rtc_mensal",)
 
 

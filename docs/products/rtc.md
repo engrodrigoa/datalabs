@@ -37,7 +37,7 @@ rtc03  bridge: each legal reference
 |---|---|
 | **Data** | Flyway scripts by commit sha → SQLite replay → `ref_rtc` → `silver.rtc_cclasstrib`, `rtc_ncm_regra`, `rtc_percentual_reducao` → bridge `ai.rtc_lc214_fundamento` |
 | **Observability** | one row per official version in `ctrl.rtc_carga` (sha, release, contract, the mirror's commit date); a run with the same sha exits *skipped*; freshness from the source's commit date, never the load time; an older release can be backfilled into the history (`make rtc-backfill`); board rows 1–3 (freshness, versions and collections, size per layer) |
-| **Quality** | structural contract (minimum rows, 0 FK violations); validity profile and one-day validities; serving parity; bridge: citation resolved to one provision, cited provision still in force, Receita's transcription × law text (board rows 4–5 and the bridge's panels; `rtc_*` and `rtc_lc214_*` checks) |
+| **Quality** | structural contract (minimum rows, 0 FK violations); validity profile and one-day validities; serving parity; bridge: citation resolved to one provision, cited provision still in force, Receita's transcription × law text (board rows 4–6; `rtc_*` and `rtc_lc214_*` checks) |
 
 **The bridge** ([ADR 0021](../adr/0021-cclasstrib-lc214-bridge.md)) is integration between two sources, so it lives
 in the pipeline: it runs when either side changes, a new official version (daily) or a new law version (asset
@@ -52,7 +52,7 @@ links it as `resolved_by_text` and keeps both candidates.
 | Output | Question |
 |---|---|
 | `gold.ft_nfe_item_aderencia_rtc` | one status per item, point in time (validity on the issue date): `aderente`, or the first failing rule: `cclasstrib_inexistente` → `cclasstrib_fora_vigencia` → `cst_incompativel` → `ncm_inelegivel` → `reducao_divergente` (or `sem_cclasstrib`) |
-| `gold.ag_nfe_aderencia_rtc_mensal` | % adherent and non-adherent items by motive, month by month (board row 6) |
+| `gold.ag_nfe_aderencia_rtc_mensal` | % adherent and non-adherent items by motive, month by month (board row 7) |
 | `gold.dm_nfe_tributacao` | the NF-e tax classification dimension, from the official table |
 | `gold.vw_nfe_item_fundamento_lc214` | each adherent item → the provision of the law that grounds its taxation |
 
@@ -60,6 +60,13 @@ links it as `resolved_by_text` and keeps both candidates.
 **64/64** benefits on an ineligible NCM, **63/63** incoherent cClassTrib and **27/27** divergent reductions found,
 **0 false positives**. The NCM rule is the calculator's own (prefix minus exceptions); the reductions are compared
 with the official percentages (IBS `pRedAliq`, CBS derived from `pAliqEfet`, tolerance 1 p.p.).
+
+![RTC adherence of the NF-e items](../images/rtc-adherence.png)
+
+*RTC board, row 7: 99.7% of the items adherent. The motives per month follow the defects the generator injected in each batch: they are the answer key, not real errors.*
+
+*Why* a classification has its treatment (a 60% reduction, an exemption) is explained in text, citing the law,
+by the batch mode of the [LC 214 AI product](lc214-rag.md).
 
 ## Run it
 

@@ -55,9 +55,9 @@ sweep) and `suspended: "<reason>"` (recorded as `skipped` with the reason, visib
 | **Airflow Platform** | scheduler heartbeat, import errors, executor slots, task outcomes, p95 duration per DAG, schedule delay, DAG parse time |
 | **Logs Explorer** | filter by DAG / level / event / free text, parsed JSON events and raw logs |
 | **ANP (combustíveis)** | every load (files, rows, duration, slowest tasks) · batch profile per load · health checks incl. suspended ones · dbt tests · weekly prices by UF |
-| **NF-e (IBS/CBS)** | batches (`ctrl.nfe_lote`), quarantine, dbt/Elementary tests, tax performance of the gold layer, legal basis (references resolved, cited provisions revoked, transcription × law) |
-| **RTC (tabelas oficiais)** | freshness of the version in use (mirror commit) and of the source watch · version history and every collection · what a release changed (rows per table, the Receita's change log) · size of every RTC relation by layer · validity of the data evaluated today · rtc checks and dbt tests · steps and DAG runs |
-| **RAG LC 214** | is the gate standing? lc05 retrieval and lc06 answer gates (metric × floor, minimum margin), false answers (ceiling 0), data contract per step, health checks, verdict/text drift, latency, tokens per call |
+| **NF-e (IBS/CBS)** | batches (`ctrl.nfe_lote`), quarantine, dbt/Elementary tests, tax performance of the gold layer |
+| **RTC (tabelas oficiais)** | freshness of the version in use (mirror commit) and of the source watch · version history and every collection · what a release changed (rows per table, the Receita's change log) · size of every RTC relation by layer · validity of the data evaluated today · rtc checks and dbt tests · steps and DAG runs · the bridge to the LC 214 (references resolved, cited provisions revoked, transcription × law) · adherence of the NF-e items |
+| **RAG LC 214** | is the gate standing? lc05 retrieval and lc06 answer gates (metric × floor, minimum margin), false answers (ceiling 0), data contract per step, health checks, verdict/text drift, latency, tokens per call · the batch mode (one explanation per cClassTrib: explained, cites the bridge, percentages without source) |
 
 Grafana reads Postgres through a **read-only role** (`grafana_ro`), and Airflow metadata lives in its own database.
 

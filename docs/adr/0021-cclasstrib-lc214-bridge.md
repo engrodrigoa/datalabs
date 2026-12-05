@@ -2,7 +2,8 @@
 
 **Status:** accepted, amended 2026-11-22 (disambiguation by the transcription, below) (`pipelines/rtc/rtc03_lc214.py`, task `link_lc214` in `dag_rtc_ref`, table
 `ai.rtc_lc214_fundamento` in `infra/postgres/init/sql/09_rtc_lc214.sql`, dbt `gold.br_cclasstrib_lc214` +
-`gold.vw_nfe_item_fundamento_lc214`, checks `rtc_lc214_*`, NF-e board row "Fundamento legal"). Router extension
+`gold.vw_nfe_item_fundamento_lc214`, checks `rtc_lc214_*`, RTC board row 6 "Ponte", moved from the NF-e board on
+2026-12-04: the bridge is integration between two sources, so it sits with the RTC pipeline). Router extension
 in `pipelines/rag/lc214/router.py`.
 
 **Context.** The lab had the two halves of one question and no join between them. The NF-e side knows each item's
