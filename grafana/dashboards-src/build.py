@@ -498,6 +498,8 @@ def nfe_fiscal() -> Board:
               "e desempenho fiscal da camada gold. Dados 100% sintéticos.",
               ["datalabs", "nfe", "dbt", "fiscal"], refresh="1m", time_from="now-1y")
     b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"},
+               {"title": "RTC: aderência e fundamento legal", "type": "link", "url": "/d/datalabs-rtc",
+                "icon": "dashboard"},
                {"title": "RTC (tabelas oficiais)", "type": "link", "url": "/d/datalabs-rtc", "icon": "dashboard"}]
 
     # ------------------------------------------------------------- operação
@@ -607,69 +609,6 @@ def nfe_fiscal() -> Board:
         JOIN gold.dm_nfe_participante p ON p.doc = v.doc AND p.fl_vigente
         GROUP BY 1, 2, 3 ORDER BY ibs_cbs DESC LIMIT 10""", status_cols=()), 12, 8)
 
-    # ------------------------------------------------------------- NF-e x LC 214 (ADR 0021)
-    # reads only ai.rtc_lc214_fundamento (DDL table, exists empty on a fresh clone); the per-cClassTrib view with the
-    # law text is gold.br_cclasstrib_lc214. Empty until the law is served (AI profile) and dag_rtc_ref links it.
-    b.row("Fundamento legal — cClassTrib oficial × LC 214 (ai.rtc_lc214_fundamento)")
-    b.add(stat("Citações resolvidas", """
-        SELECT 100.0 * COUNT(*) FILTER (WHERE outcome IN ('resolved', 'resolved_by_text'))
-               / NULLIF(COUNT(*) FILTER (WHERE outcome IN ('resolved', 'resolved_by_text', 'ambiguous', 'not_found')), 0)
-        FROM ai.rtc_lc214_fundamento""", unit="percent", decimals=1, thresholds=GREEN_RED_RATE,
-               desc="Citações da LC 214 nas referências oficiais que resolvem para UM dispositivo (outra lei e "
-                    "'Regra Geral' fora da conta)."), 6, 4)
-    b.add(stat("Citam dispositivo revogado/vetado", """
-        SELECT COUNT(*) FROM ai.rtc_lc214_fundamento WHERE outcome IN ('resolved', 'resolved_by_text') AND status_lei <> 'vigente'""",
-               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
-               desc="cClassTrib oficial fundamentada num dispositivo que a lei servida já revogou ou vetou."), 6, 4)
-    b.add(stat("Transcrição diverge da lei", """
-        SELECT COUNT(*) FROM ai.rtc_lc214_fundamento WHERE texto_check = 'diverges'""",
-               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
-               desc="O texto do dispositivo citado não está na transcrição da Receita (< 90% das palavras)."), 6, 4)
-    b.add(stat("Versões da ponte", """
-        SELECT COALESCE(MAX(LEFT(rtc_sha, 7) || ' × ' || LEFT(law_sha256, 12)), 'sem ponte')
-        FROM ai.rtc_lc214_fundamento""", color_mode="none",
-               desc="Tabela oficial (sha) × lei servida (sha256) de que a ponte foi construída."), 6, 4)
-    b.add(table("Referências a revisar (ambíguas na fonte, não resolvidas, revogadas ou com texto divergente)", """
-        SELECT f.referencia, f.citacao, f.outcome, f.status_lei, f.texto_check,
-               ROUND(100 * f.cobertura_texto, 1) AS cobertura_pct, f.dispositivo_id
-        FROM ai.rtc_lc214_fundamento f
-        WHERE f.outcome IN ('ambiguous', 'resolved_by_text', 'not_found') OR f.status_lei <> 'vigente'
-           OR f.texto_check = 'diverges'
-        ORDER BY f.outcome, f.referencia LIMIT 50""", status_cols=()), 24, 8)
-
-    # ------------------------------------------------------------- explanation per cClassTrib (ADR 0022)
-    # ai.rtc_cclasstrib_explicacao: DDL table, empty until the AI profile runs dag_rtc_explain
-    b.row("Explicação por cClassTrib — LLM local sobre os dispositivos da ponte (ai.rtc_cclasstrib_explicacao)")
-    b.add(stat("Explicadas", """
-        SELECT 100.0 * COUNT(*) FILTER (WHERE outcome = 'explained')
-               / NULLIF(COUNT(*) FILTER (WHERE outcome <> 'no_anchor'), 0)
-        FROM ai.rtc_cclasstrib_explicacao WHERE NOT pendente""", unit="percent", decimals=1,
-               desc="cClassTribs com dispositivo ligado pela ponte cuja explicação passou pelas barreiras (cita um "
-                    "dispositivo que o contexto mostrou). O resto foi recusado e mostra o texto de recusa."), 6, 4)
-    b.add(stat("Citam a ponte", """
-        SELECT 100.0 * COUNT(*) FILTER (WHERE cita_ponte) / NULLIF(COUNT(*), 0)
-        FROM ai.rtc_cclasstrib_explicacao WHERE outcome = 'explained' AND NOT pendente""", unit="percent",
-               decimals=1, thresholds=GREEN_RED_RATE,
-               desc="Explicações que citam o dispositivo indicado pela Receita (ou uma parte dele), e não um vizinho "
-                    "do mesmo artigo."), 6, 4)
-    b.add(stat("Percentual sem fonte", """
-        SELECT COUNT(*) FROM ai.rtc_cclasstrib_explicacao
-        WHERE outcome = 'explained' AND cardinality(numeros_sem_fonte) > 0 AND NOT pendente""",
-               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
-               desc="Explicações que afirmam um percentual que não está na tabela da Receita nem no trecho da lei."),
-          6, 4)
-    b.add(stat("Pendentes", """
-        SELECT COUNT(*) FROM ai.rtc_cclasstrib_explicacao WHERE pendente""",
-               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
-               desc="Planejadas e ainda não alcançadas: nunca geradas (sem texto) ou à espera de regeneração (o texto "
-                    "anterior segue visível). Cada execução gasta no máximo RTC_EXPLAIN_MAX_MINUTES."), 6, 4)
-    b.add(table("Explicações (fonte: LC 214/2025)", """
-        SELECT e.cclasstrib, e.grupo_tributo AS grupo, e.outcome, e.cita_ponte,
-               array_to_string(e.fontes, '; ') AS fontes, array_to_string(e.numeros_sem_fonte, ', ') AS sem_fonte,
-               e.explicacao, e.model, e.generated_at
-        FROM ai.rtc_cclasstrib_explicacao e
-        ORDER BY (e.outcome = 'explained' AND e.cita_ponte AND cardinality(e.numeros_sem_fonte) = 0), e.cclasstrib,
-                 e.grupo_tributo LIMIT 250""", status_cols=()), 24, 10)
     return b
 
 
@@ -888,8 +827,8 @@ def anp_produto() -> Board:
 def rag_lc214() -> Board:
     b = Board("datalabs-rag-lc214", "DataLabs · RAG LC 214",
               "LC 214/2025 RAG: data contract, retrieval gate (lc05), answer gate (lc06), drift and cost, LLM usage per "
-              "call. Gate series come from audit.pipeline_step_runs (each gate records its own floor); token usage "
-              "from ai.llm_call.",
+              "call, and the batch mode (rtc04: one explanation per official cClassTrib). Gate series come from "
+              "audit.pipeline_step_runs (each gate records its own floor); token usage from ai.llm_call.",
               ["datalabs", "rag", "lc214", "observability"], time_from="now-30d")
     b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"}]
 
@@ -1150,6 +1089,45 @@ def rag_lc214() -> Board:
         {gen_calls} GROUP BY 1, 2 ORDER BY total_tokens DESC""",
         desc="Where lc06's tokens went. answered/text = the model left the citations field empty and cited in its "
              "text (read under the model_text rule). cpu_s = seconds of generation spent on each outcome."), 18, 8)
+
+    # ------------------------------------------------------------- 7 batch mode: explanation per cClassTrib (ADR 0022)
+    # ai.rtc_cclasstrib_explicacao: DDL table, empty until the AI profile runs dag_rtc_explain
+    b.row("7 · Batch mode (rtc04): one explanation per cClassTrib, context chosen by the bridge, not by search")
+    b.add(text("**Same model, same barriers, another way of serving.** Rows 3–4 are the online mode: a question, a "
+               "vector search, an answer. This row is the batch mode: for each official cClassTrib the context is "
+               "decided by data (the provisions the bridge linked), so the search is out of the experiment. A weak "
+               "online answer with a strong batch explanation points at retrieval, not at the model.",
+               "Online × batch"), 24, 3)
+    b.add(stat("Explained", """
+        SELECT 100.0 * COUNT(*) FILTER (WHERE outcome = 'explained')
+               / NULLIF(COUNT(*) FILTER (WHERE outcome <> 'no_anchor'), 0)
+        FROM ai.rtc_cclasstrib_explicacao WHERE NOT pendente""", unit="percent", decimals=1,
+               desc="cClassTribs linked to a provision by the bridge whose explanation passed the barriers (it cites a "
+                    "provision the context showed). The rest were refused and show the refusal text."), 6, 4)
+    b.add(stat("Cite the bridge", """
+        SELECT 100.0 * COUNT(*) FILTER (WHERE cita_ponte) / NULLIF(COUNT(*), 0)
+        FROM ai.rtc_cclasstrib_explicacao WHERE outcome = 'explained' AND NOT pendente""", unit="percent",
+               decimals=1, thresholds=GREEN_RED_RATE,
+               desc="Explanations citing the provision the Receita points to (or a part of it), not a neighbour in "
+                    "the same article."), 6, 4)
+    b.add(stat("Percentages without source", """
+        SELECT COUNT(*) FROM ai.rtc_cclasstrib_explicacao
+        WHERE outcome = 'explained' AND cardinality(numeros_sem_fonte) > 0 AND NOT pendente""",
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
+               desc="Explanations stating a percentage that is neither in the Receita's table nor in the law's text."),
+          6, 4)
+    b.add(stat("Pending", """
+        SELECT COUNT(*) FROM ai.rtc_cclasstrib_explicacao WHERE pendente""",
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
+               desc="Planned and not reached yet: never generated (no text) or waiting to be regenerated (the previous "
+                    "text stays visible). Each run spends at most RTC_EXPLAIN_MAX_MINUTES."), 6, 4)
+    b.add(table("Explanations (source: LC 214/2025)", """
+        SELECT e.cclasstrib, e.grupo_tributo AS grupo, e.outcome, e.cita_ponte,
+               array_to_string(e.fontes, '; ') AS fontes, array_to_string(e.numeros_sem_fonte, ', ') AS sem_fonte,
+               e.explicacao, e.model, e.generated_at
+        FROM ai.rtc_cclasstrib_explicacao e
+        ORDER BY (e.outcome = 'explained' AND e.cita_ponte AND cardinality(e.numeros_sem_fonte) = 0), e.cclasstrib,
+                 e.grupo_tributo LIMIT 250""", status_cols=()), 24, 10)
     return b
 
 
@@ -1191,10 +1169,11 @@ ADERENCIA_CORES = {"CST incompatível": "#3274D9", "NCM inelegível": "#A352CC",
 
 def rtc_referencia() -> Board:
     b = Board("datalabs-rtc", "DataLabs · RTC (tabelas oficiais)",
-              "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019). Pipeline (linhas 1-5): "
+              "Tabelas oficiais cClassTrib/NCM da calculadora RTC da Receita (ADR 0019). Pipeline (linhas 1-6): "
               "frescor da versão em uso e da vigilância da fonte, versões e coletas, tamanho das tabelas, vigência "
               "dos dados, testes e checks, lendo objetos do DDL (ctrl.rtc_*, obs.v_rtc_*, audit, elementary) e o "
-              "catálogo do Postgres. Analytics (linha 6): a aderência dos itens de NF-e à tabela oficial, do gold.",
+              "catálogo do Postgres, e a ponte das referências legais à LC 214 (ADR 0021). Analytics (linha 7): a "
+              "aderência dos itens de NF-e à tabela oficial, do gold.",
               ["datalabs", "rtc", "nfe", "observability", "data-quality"], refresh="5m", time_from="now-90d")
     b.links = [{"title": "Pipeline health", "type": "link", "url": "/d/datalabs-pipeline-health", "icon": "dashboard"},
                {"title": "NF-e (IBS/CBS)", "type": "link", "url": "/d/datalabs-nfe", "icon": "dashboard"},
@@ -1211,7 +1190,7 @@ def rtc_referencia() -> Board:
                "verificada há* = quando o pipeline perguntou à fonte pela última vez (alerta acima de 30 h, DAG "
                "diária). Tabela velha com fonte verificada ontem = a Receita não publicou; fonte sem verificação = "
                "o pipeline parou de olhar. **Vigência** é a data do próprio dado (quando cada cClassTrib vale), "
-               "avaliada hoje. **Aderência** (linha 6) é o uso da tabela: os itens de NF-e seguem a classificação "
+               "avaliada hoje. **Ponte** (linha 6) liga cada referência legal da tabela ao dispositivo da LC 214. **Aderência** (linha 7) é o uso da tabela: os itens de NF-e seguem a classificação "
                "oficial? Faixas: *[observabilidade]* saúde da carga · *[dados]* o que chegou · "
                "*[qualidade]* o dado está certo? · *[analytics]* o que o dado responde", "Como ler"), 24, 4)
 
@@ -1473,8 +1452,39 @@ def rtc_referencia() -> Board:
         ORDER BY start_date DESC LIMIT 20""", ds=AF,
                 desc="Do banco de metadados do Airflow. Uma execução de backfill traz o param source_sha."), 24, 6)
 
-    # ------------------------------------------------------------- 6 adherence (the use of the table)
-    b.row("6 · Aderência — as NF-e seguem a classificação oficial? (gold.ag_nfe_aderencia_rtc_mensal) [analytics]")
+    # ------------------------------------------------------------- 6 bridge to the LC 214 (ADR 0021)
+    # reads only ai.rtc_lc214_fundamento (DDL table, exists empty on a fresh clone); the per-cClassTrib view with the
+    # law text is gold.br_cclasstrib_lc214. Empty until the law is served (AI profile) and dag_rtc_ref links it.
+    b.row("6 · Ponte — cada referência legal oficial resolvida em dispositivo da LC 214 (ai.rtc_lc214_fundamento) "
+          "[dados · qualidade]")
+    b.add(stat("Citações resolvidas", """
+        SELECT 100.0 * COUNT(*) FILTER (WHERE outcome IN ('resolved', 'resolved_by_text'))
+               / NULLIF(COUNT(*) FILTER (WHERE outcome IN ('resolved', 'resolved_by_text', 'ambiguous', 'not_found')), 0)
+        FROM ai.rtc_lc214_fundamento""", unit="percent", decimals=1, thresholds=GREEN_RED_RATE,
+               desc="Citações da LC 214 nas referências oficiais que resolvem para UM dispositivo (outra lei e "
+                    "'Regra Geral' fora da conta)."), 6, 4)
+    b.add(stat("Citam dispositivo revogado/vetado", """
+        SELECT COUNT(*) FROM ai.rtc_lc214_fundamento WHERE outcome IN ('resolved', 'resolved_by_text') AND status_lei <> 'vigente'""",
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
+               desc="cClassTrib oficial fundamentada num dispositivo que a lei servida já revogou ou vetou."), 6, 4)
+    b.add(stat("Transcrição diverge da lei", """
+        SELECT COUNT(*) FROM ai.rtc_lc214_fundamento WHERE texto_check = 'diverges'""",
+               thresholds=[{"color": GOOD, "value": None}, {"color": WARN, "value": 1}],
+               desc="O texto do dispositivo citado não está na transcrição da Receita (< 90% das palavras)."), 6, 4)
+    b.add(stat("Versões da ponte", """
+        SELECT COALESCE(MAX(LEFT(rtc_sha, 7) || ' × ' || LEFT(law_sha256, 12)), 'sem ponte')
+        FROM ai.rtc_lc214_fundamento""", color_mode="none",
+               desc="Tabela oficial (sha) × lei servida (sha256) de que a ponte foi construída."), 6, 4)
+    b.add(table("Referências a revisar (ambíguas na fonte, não resolvidas, revogadas ou com texto divergente)", """
+        SELECT f.referencia, f.citacao, f.outcome, f.status_lei, f.texto_check,
+               ROUND(100 * f.cobertura_texto, 1) AS cobertura_pct, f.dispositivo_id
+        FROM ai.rtc_lc214_fundamento f
+        WHERE f.outcome IN ('ambiguous', 'resolved_by_text', 'not_found') OR f.status_lei <> 'vigente'
+           OR f.texto_check = 'diverges'
+        ORDER BY f.outcome, f.referencia LIMIT 50""", status_cols=()), 24, 8)
+
+    # ------------------------------------------------------------- 7 adherence (the use of the table)
+    b.row("7 · Aderência — as NF-e seguem a classificação oficial? (gold.ag_nfe_aderencia_rtc_mensal) [analytics]")
     b.add(stat("Itens aderentes", f"""
         SELECT 100.0 * SUM(itens) FILTER (WHERE status_aderencia = 'aderente') / NULLIF(SUM(itens), 0)
         FROM {RTC_ADERENCIA}""", unit="percent", decimals=1, color_mode="none",
