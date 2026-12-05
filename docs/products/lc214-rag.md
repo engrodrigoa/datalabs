@@ -43,6 +43,10 @@ retrieval vocabulary, not the model**, so the next step is a fiscal → legal gl
 
 ## Measured
 
+![RAG LC 214 gates](../images/rag-lc214-gates.png)
+
+*RAG board, row 1: both gates standing against their baselines, 0 false answers. Rows 1–6 are the online mode, row 7 the batch mode.*
+
 | | |
 |---|---|
 | corpus | 4,223 provisions, 867 chunks (0 over the 512-token limit) |

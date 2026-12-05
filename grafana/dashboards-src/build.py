@@ -1107,9 +1107,10 @@ def rag_lc214() -> Board:
     b.add(stat("Cite the bridge", """
         SELECT 100.0 * COUNT(*) FILTER (WHERE cita_ponte) / NULLIF(COUNT(*), 0)
         FROM ai.rtc_cclasstrib_explicacao WHERE outcome = 'explained' AND NOT pendente""", unit="percent",
-               decimals=1, thresholds=GREEN_RED_RATE,
+               decimals=1, color_mode="none",
                desc="Explanations citing the provision the Receita points to (or a part of it), not a neighbour in "
-                    "the same article."), 6, 4)
+                    "the same article. No colour on purpose: the explain gate judges a drop against the committed "
+                    "baseline (explain_baseline.yml), not a fixed bar."), 6, 4)
     b.add(stat("Percentages without source", """
         SELECT COUNT(*) FROM ai.rtc_cclasstrib_explicacao
         WHERE outcome = 'explained' AND cardinality(numeros_sem_fonte) > 0 AND NOT pendente""",

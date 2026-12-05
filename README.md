@@ -54,6 +54,10 @@ official table ── legal ref ──▶ bridge (router, no LLM)
 NCM, 63/63 incoherent codes and 27/27 divergent reductions found, **0 false positives**; 236 of 236 citations of a
 provision in the official table linked to the law.
 
+![RTC adherence of the NF-e items](docs/images/rtc-adherence.png)
+
+*RTC board, row 7: 99.7% of the items adherent. The motives per month follow the defects the generator injected in each batch: they are the answer key, not real errors.*
+
 ### AI: one capability, two ways of serving it
 
 The law becomes text an auditor can verify: every statement cites a provision the model was shown, or the system
@@ -69,6 +73,10 @@ Same model, same barriers, so the difference isolates one variable: **retrieval*
 upstream (the auditor's phrasings reach the right provision less often than the law's own wording: 0.32 × 0.48), so
 the next step is a fiscal → legal glossary, not a bigger model. Gates against committed baselines, a ceiling of 0
 false answers and every LLM call as a row with its tokens: [lc214-rag.md](docs/products/lc214-rag.md).
+
+![RAG LC 214 gates](docs/images/rag-lc214-gates.png)
+
+*RAG board, row 1: both gates standing against their baselines, 0 false answers. Rows 1–6 are the online mode, row 7 the batch mode.*
 
 ---
 

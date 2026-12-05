@@ -3767,7 +3767,7 @@
     {
       "type": "stat",
       "title": "Cite the bridge",
-      "description": "Explanations citing the provision the Receita points to (or a part of it), not a neighbour in the same article.",
+      "description": "Explanations citing the provision the Receita points to (or a part of it), not a neighbour in the same article. No colour on purpose: the explain gate judges a drop against the committed baseline (explain_baseline.yml), not a fixed bar.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "dw"
@@ -3792,16 +3792,8 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "text",
                 "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 90
-              },
-              {
-                "color": "green",
-                "value": 99
               }
             ]
           },
@@ -3815,7 +3807,7 @@
         "overrides": []
       },
       "options": {
-        "colorMode": "background",
+        "colorMode": "none",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",

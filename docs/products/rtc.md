@@ -61,6 +61,10 @@ links it as `resolved_by_text` and keeps both candidates.
 **0 false positives**. The NCM rule is the calculator's own (prefix minus exceptions); the reductions are compared
 with the official percentages (IBS `pRedAliq`, CBS derived from `pAliqEfet`, tolerance 1 p.p.).
 
+![RTC adherence of the NF-e items](../images/rtc-adherence.png)
+
+*RTC board, row 7: 99.7% of the items adherent. The motives per month follow the defects the generator injected in each batch: they are the answer key, not real errors.*
+
 *Why* a classification has its treatment (a 60% reduction, an exemption) is explained in text, citing the law,
 by the batch mode of the [LC 214 AI product](lc214-rag.md).
 
