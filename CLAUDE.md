@@ -25,7 +25,7 @@ work there (the runbooks show the `docker compose exec -T airflow-scheduler ...`
 | Transform | dbt-core 1.11.15, dbt-postgres 1.11.0, Elementary 0.25.1 (CLI = package version), isolated venv `/opt/airflow/dbt_venv` |
 | Processing | Polars 1.x + PyArrow, single node (ADR 0002) |
 | Storage | Postgres 15 + pgvector (`pg_data` volume, `shm_size: 1g`), Silo (community MinIO fork, pinned by digest, ADR 0004) |
-| AI | sentence-transformers on CPU torch, `intfloat/multilingual-e5-small` (384 dims), Ollama `qwen2.5:3b` (`LC214_GEN_MODEL`, profile `ai`) |
+| AI | sentence-transformers on CPU torch, `intfloat/multilingual-e5-small` (384 dims, pinned to HF commit `614241f6`), Ollama `qwen2.5:3b` (`LC214_GEN_MODEL`, profile `ai`) |
 | Analytics app | Streamlit 1.66.1 (+ Altair), own venv `.venv-anp`, `apps/anp_dashboard` (ADR 0016) |
 | Observability | Loki 2.9.2 + Promtail 2.9.2 (EOL, ADR 0003), statsd-exporter → Prometheus v2.53.0, Grafana 12.0.0 |
 
@@ -327,7 +327,6 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   landing × gold reconciliation 0.0%); RAG blocked by corporate TLS inspection, to be tested on a personal machine.
 - `gold.dm_socios` has 4,999,952 rows for 5,000,000 in landing (dev_mode): confirm the 48 are an intended dedup.
 - Default `ref_month` is 2026-08 while 2026-09 is published (`rfb_reference_freshness` warns, as designed).
-- Pin the embedding model revision (commit hash) in `pipelines/commons/ai/embeddings.py`.
 - Ideas, not planned (taken off the README roadmap 2026-12-04 to keep it to three items): OpenLineage → Marquez,
   dbt `contract: enforced` on the gold, a public read-only demo, answer-level faithfulness eval, an RFB download
   that tolerates an unavailable source when the month is complete on disk.
