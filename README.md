@@ -123,6 +123,9 @@ flowchart LR
 
 * **Zero-touch instrumentation:** scripts do not change to be observed; exit codes keep their meaning (`0` success,
   `99` skipped: no new data, anything else failed).
+* **Nothing new is not a success:** the ANP DAG has two sources (weekly and monthly files). A source with no new file
+  is *skipped*, dbt runs only if at least one of them loaded, and the health checks run every time, so a source that
+  stopped publishing turns its freshness check red instead of leaving a green, empty run.
 * **Checks run after every pipeline and every 6 hours**, so a source that silently stops publishing is detected even
   when no DAG runs. Each check has a timeout, a cost class and an explicit `suspended: "<reason>"` instead of being
   deleted.
@@ -133,19 +136,15 @@ flowchart LR
 
 In depth: [docs/observability.md](docs/observability.md).
 
-## Measured on the lab (Docker Desktop on Windows, single machine)
+## What the observability caught
 
-| What | Before | After | Fix |
+Three real incidents, each shown by a signal before it was understood, and fixed so it does not come back silently.
+
+| Incident | How it showed up | Root cause | Fix |
 |---|---|---|---|
-| ANP health checks | ~7 min, 2 timeouts | 2.0 s | Postgres on a Docker volume ([ADR 0008](docs/adr/0008-stateful-services-in-docker-volumes.md)) |
-| stg → silver reconciliation (all bronze) | > 5 min (timeout) | 35 s | same |
-| DAG parsing with Cosmos | `dbt ls` at parse time, 120 s timeouts (DAGs disappearing) | manifest read, no `dbt` call | `dbt parse` once at init, `LoadMode.DBT_MANIFEST` |
-| `dbt deps` | every run, often timing out | once at init | packages on a Docker volume |
-| RFB ZIP → bronze, `dev_mode` (25 files, 10M rows) | first file still extracting at ~3 MB/s | 8 min | stream from the ZIP instead of extracting |
-| LC 214 answers on CPU (WSL) | 130 s per answer with 4 of 8 cores | 88 s with 8 | `processors` in `.wslconfig` ([ADR 0015](docs/adr/0015-lc214-answer-generation.md)) |
-
-After a wipe ([runbook](docs/runbook-rebuild.md)): `dag_rfb_dw_dbt` in 9 min (5M establishments, landing = gold
-reconciled), ANP 789,803 rows silver = gold.
+| **RFB:** the Receita changed the CNPJ share without notice (fresh-machine test) | the run failed with a misleading `WebDAV did not return valid XML` | the folder listing now answers `200` with an empty body for any path; files flip `200`/`404` under bursts | download by a fixed 37-file contract with retries and backoff; each cause is its own event (`source_auth_failed`, `source_month_not_published` = skipped, `source_incomplete`…) ([ADR 0009](docs/adr/0009-rfb-source-contract.md)) |
+| **RFB:** the bronze step went silent for about an hour on its first archive | the last log line in Loki was `Processing archive: Estabelecimentos0.zip`, with nothing after it | every CSV was extracted in full to the Windows bind mount (~3 MB/s) before a single row was read | read the CSV as a stream from the ZIP, and log progress every 1M rows so a stalled step is visible: `dev_mode` (25 files, 10M rows) in 8 min |
+| **RTC:** the board said the official table had changed *today*, and that it was 0.007 days old right after a rebuild | the "last change in the source" and reference-age panels | some of the Receita's scripts stamp `datetime('now')`, our replay's clock; the age read our build time | the replay drops clock stamps; freshness comes from the source's commit date, never from the load time ([ADR 0019](docs/adr/0019-rtc-official-reference-tables.md), amendment 3) |
 
 ---
 

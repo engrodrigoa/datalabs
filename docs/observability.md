@@ -73,3 +73,17 @@ to fire **once, on the root cause**:
   [ADR 0017](adr/0017-airflow-3-migration.md))
 * the final audit task **fails the DAG run** when any task failed (an `ALL_DONE` leaf would otherwise mark the run
   green), and it does not send an alert of its own
+
+## Performance measured on the lab (Docker Desktop on Windows, single machine)
+
+| What | Before | After | Fix |
+|---|---|---|---|
+| ANP health checks | ~7 min, 2 timeouts | 2.0 s | Postgres on a Docker volume ([ADR 0008](adr/0008-stateful-services-in-docker-volumes.md)) |
+| stg → silver reconciliation (all bronze) | > 5 min (timeout) | 35 s | same |
+| DAG parsing with Cosmos | `dbt ls` at parse time, 120 s timeouts (DAGs disappearing) | manifest read, no `dbt` call | `dbt parse` once at init, `LoadMode.DBT_MANIFEST` |
+| `dbt deps` | every run, often timing out | once at init | packages on a Docker volume |
+| RFB ZIP → bronze, `dev_mode` (25 files, 10M rows) | first file still extracting at ~3 MB/s | 8 min | stream from the ZIP instead of extracting |
+| LC 214 answers on CPU (WSL) | 130 s per answer with 4 of 8 cores | 88 s with 8 | `processors` in `.wslconfig` ([ADR 0015](adr/0015-lc214-answer-generation.md)) |
+
+After a wipe ([runbook](runbook-rebuild.md)): `dag_rfb_dw_dbt` in 9 min (5M establishments, landing = gold
+reconciled), ANP 789,803 rows silver = gold.
