@@ -7,10 +7,11 @@ rules that keep changes consistent with both.
 ## What this is
 
 A portfolio data platform (owner: Rodrigo Arruda, Data Engineer) that runs on one machine with Docker
-Compose, every step observable in Grafana. Three products: public data (ANP fuel prices, Receita Federal CNPJ)
-→ medallion layers → dbt gold; synthetic NF-e with the tax reform groups (IBS/CBS/IS); and a RAG over the
-LC 214/2025 on pgvector (the lab's only AI product since ADR 0020); the NF-e is checked against the official cClassTrib/NCM tables of the
-Receita calculator (ADR 0019), whose legal references are resolved into LC 214 provisions (ADR 0021).
+Compose, every step observable in Grafana. Five products: ANP fuel prices and Receita Federal CNPJ (public data →
+medallion layers → dbt gold); a synthetic NF-e DW with the tax reform groups (IBS/CBS/IS); RTC, the official
+cClassTrib/NCM tables of the Receita calculator (ADR 0019), split into RTC Pipeline (load, versions, and the bridge
+that resolves each legal reference into LC 214 provisions, ADR 0021) and RTC Analytics (adherence of every NF-e
+item); and a RAG over the LC 214/2025 on pgvector (the lab's only AI product since ADR 0020).
 Guiding question: *is the data right, complete and on time, and how would I know if it wasn't?*
 
 Host: Windows + Docker Desktop (WSL2), PowerShell without `make` is the common case. Give commands that
@@ -53,7 +54,10 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - `grafana/dashboards-src/build.py` — dashboards as code → `grafana/dashboards/*.json` (`rag_lc214`: the RAG board;
   `rtc_referencia`: the RTC board, reads only DDL objects + the catalog)
 - `docs/case-study/lc214-rag.md` — end-to-end study guide of the LC 214 RAG (pt-BR): why each step, metric, failure mode
-- `docs/adr/` (0001–0022), `docs/runbook-rebuild.md`, `docs/nfe/README.md`, `tests/`
+- `README.md` is written for a technical reviewer: short, one row per product. Detail lives in
+  `docs/products/<product>.md` (three lanes each), `docs/observability.md` and the runbook; keep it that way
+- `docs/adr/` (0001–0022), `docs/runbook-rebuild.md` (start without make, rebuild, troubleshooting),
+  `docs/nfe/README.md`, `tests/`
 
 ## Architecture decisions (summaries — read the ADR before contradicting one)
 
@@ -199,7 +203,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   `cita_ponte` (strict: anchor or inside it, not the caput of an anchored §), `numeros_sem_fonte`. Incremental by a
   fingerprint per row (prompt + prompt version + model digest + `EXPLAIN_VERSION`), one commit per row, placeholder
   / `pendente` rows, `RTC_EXPLAIN_MAX_MINUTES` (80) per run, golden cases first then grouped by anchors (shared
-  prefix). Gate vs `explain_baseline.yml` (none yet: written by `--write-baseline` after the first full lab run);
+  prefix). Gate vs `explain_baseline.yml` (measured 2026-12-02: 94.5% explained, 0 numbers without source);
   10 golden cases with a human `review` (verdict + sha). Checks `rtc_explain_*`.
 
 ## Development rules
@@ -323,3 +327,6 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - `gold.dm_socios` has 4,999,952 rows for 5,000,000 in landing (dev_mode): confirm the 48 are an intended dedup.
 - Default `ref_month` is 2026-08 while 2026-09 is published (`rfb_reference_freshness` warns, as designed).
 - Pin the embedding model revision (commit hash) in `pipelines/commons/ai/embeddings.py`.
+- Ideas, not planned (taken off the README roadmap 2026-12-04 to keep it to three items): OpenLineage → Marquez,
+  dbt `contract: enforced` on the gold, a public read-only demo, answer-level faithfulness eval, an RFB download
+  that tolerates an unavailable source when the month is complete on disk.
