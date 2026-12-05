@@ -52,7 +52,8 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   `logic.py` pure Polars (tested), `data.py` the only SQL, `app.py` layout
 - `infra/postgres/init/` — bootstrap + idempotent DDL (the single source of truth for non-dbt tables)
 - `grafana/dashboards-src/build.py` — dashboards as code → `grafana/dashboards/*.json` (`rag_lc214`: the RAG board;
-  `rtc_referencia`: the RTC board, reads only DDL objects + the catalog)
+  `rtc_referencia`: the RTC board, rows 1-6 pipeline incl. the bridge, row 7 adherence from the gold; the RAG board's row 7 is
+  the batch mode, rtc04)
 - `docs/case-study/lc214-rag.md` — end-to-end study guide of the LC 214 RAG (pt-BR): why each step, metric, failure mode
 - `README.md` is written for a technical reviewer: short, one row per product. Detail lives in
   `docs/products/<product>.md` (three lanes each), `docs/observability.md` and the runbook; keep it that way
@@ -195,7 +196,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   diverge. dbt:
   `gold.br_cclasstrib_lc214`, `gold.vw_nfe_item_fundamento_lc214` (via `cltr_id`, now in
   `ft_nfe_item_aderencia_rtc`). Checks `rtc_lc214_*` (requires: ai, warn).
-- **0022 cClassTrib explanation:** `rtc04_explain` (DAG `dag_rtc_explain` on asset `datalabs://gold/rtc`, emitted by
+- **0022 cClassTrib explanation (the batch mode of the LC 214 AI product; RAG board row 7):** `rtc04_explain` (DAG `dag_rtc_explain` on asset `datalabs://gold/rtc`, emitted by
   `dag_rtc_ref.publish_rtc` after dbt_rtc). Input = a cClassTrib (`silver.rtc_cclasstrib` row); context = the articles
   of the bridge's provisions via `retriever.build_block` with no hits (no vector search), law first, table facts last
   (reductions only > 0, annex in roman); lc06's schema, options, barriers and `model_text` rule; no linked provision

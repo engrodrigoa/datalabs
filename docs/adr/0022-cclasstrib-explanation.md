@@ -3,7 +3,7 @@
 **Status:** accepted (`pipelines/rtc/rtc04_explain.py`, DAG `dag_rtc_explain` on the asset `datalabs://gold/rtc`
 emitted by `dag_rtc_ref.publish_rtc`, table `ai.rtc_cclasstrib_explicacao` in
 `infra/postgres/init/sql/10_rtc_explain.sql`, golden cases `pipelines/rtc/explain_golden.yml`, checks `rtc_explain_*`,
-NF-e board row "Explicação por cClassTrib"). The plumbing is measured on the real table with a scripted model; the
+RAG LC 214 board row 7 "Batch mode", moved from the NF-e board on 2026-12-04, see the amendment). The plumbing is measured on the real table with a scripted model; the
 model's own level was measured by the first full lab run (2026-11-23 to 25, qwen2.5:3b) and judged against an
 acceptance criterion fixed before reading it (below), which it passed; `pipelines/rtc/explain_baseline.yml` records it.
 
@@ -127,3 +127,19 @@ next refinement, not a reason to reject the run.
   is the model's, since the context is right by construction.
 - Next: the NF-e item → explanation join in dbt (via `cltr_id`, like `vw_nfe_item_fundamento_lc214`); a larger or
   hosted model behind the same `LLM` interface, measured against this baseline.
+
+## Amendment (2026-12-04) — positioned as the batch mode of the AI product
+
+**Context.** The explanation was shown as part of the NF-e product (a row of the NF-e board), next to tax totals it
+has nothing to do with. It is the same capability as the LC 214 answers (cited text from provisions the model was
+shown, the same barriers and decision rule), served another way: offline over every row of a table instead of
+online for one question.
+
+**Decision.** The LC 214 is the lab's one AI product (ADR 0020) with two serving modes: online (lc06, a question,
+context by retrieval) and batch (rtc04, a table row, context by data). The board row moves to the RAG board (row 7,
+next to the online gates); the README and `docs/products/lc214-rag.md` present both modes together. No code change.
+
+**Consequences.** The two measured levels (online 2 of 9; batch 94.5% explained, 0 numbers without source) are read
+as an isolation, not as a comparison of scores: same model, same barriers, the context's origin as the only variable
+that changes. With the retrieval gate's fiscal × formal gap (paired success@5 0.32 × 0.48) it points the next step of
+the online mode at retrieval vocabulary (a fiscal → legal glossary), not at the model.
