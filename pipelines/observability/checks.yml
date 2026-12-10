@@ -190,6 +190,56 @@ checks:
     severity: warn
     max_deviation_pct: 20       # a monthly full snapshot grows ~1%/month; a 20% swing is a truncated file or a cut
 
+  # ------------------------------------------------------------------ NF-e (synthetic DW, ADR 0006)
+  # No freshness check: notes arrive only when the generator runs (make nfe-demo), so "no new batch" is normal.
+  - name: nfe_lote_stuck_carregado
+    pipeline: nfe
+    dataset: ctrl.nfe_lote
+    type: threshold
+    # ingested but neither processed nor marked ERRO an hour later: dag_nfe died between the bronze and the dbt run
+    # (each run takes minutes). The next batch would carry it, but nobody would know why it waited.
+    query: >
+      SELECT COUNT(*) FROM ctrl.nfe_lote
+      WHERE status = 'CARREGADO' AND carregado_em < now() - interval '1 hour'
+    max: 0
+
+  - name: nfe_lote_erro_last_7d
+    pipeline: nfe
+    dataset: ctrl.nfe_lote
+    type: threshold
+    severity: warn
+    # a batch the dbt failed on: it stays out of silver/gold until ctrl.fn_nfe_reprocessar_lote(<lote_id>, '<motivo>')
+    query: >
+      SELECT COUNT(*) FROM ctrl.nfe_lote
+      WHERE status = 'ERRO' AND recebido_em >= now() - interval '7 days'
+    max: 0
+
+  - name: nfe_rejected_files_pct_last_7d
+    pipeline: nfe
+    dataset: ctrl.nfe_arquivo_rejeitado
+    type: threshold
+    severity: warn
+    # files that are not valid XML (quarantined with the reason). The demo generator corrupts 0.5-1%; above 2% the
+    # sender has a problem worth a look, not the pipeline. 0 when no batch arrived in the period.
+    query: >
+      SELECT COALESCE(100.0 * SUM(qtd_rejeitados) / NULLIF(SUM(qtd_arquivos), 0), 0) FROM ctrl.nfe_lote
+      WHERE recebido_em >= now() - interval '7 days'
+    max: 2.0
+
+  - name: nfe_bronze_to_silver_reconciliation
+    pipeline: nfe
+    dataset: silver.nfe_nota
+    type: reconciliation
+    # every access key that landed in a processed batch is one note in silver (resends collapse to the latest
+    # version; invalid files never reach the bronze). A difference is a note lost between the layers.
+    left_label: bronze_chaves
+    query: >
+      SELECT COUNT(DISTINCT x.chave_acesso) FROM landing_nfe.nfe_xml x
+      JOIN ctrl.nfe_lote l ON l.lote_id = x.lote_id WHERE l.status = 'PROCESSADO'
+    right_label: silver_notas
+    compare_query: SELECT COUNT(*) FROM silver.nfe_nota
+    tolerance_pct: 0
+
   # ------------------------------------------------------------------ LC 214/2025 (legislation RAG, ADR 0010)
   # The law lives in Parquet until lc04 loads it: these checks read the step audit, which every run writes.
   - name: lc214_source_watch_freshness

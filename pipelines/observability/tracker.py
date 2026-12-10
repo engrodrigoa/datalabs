@@ -69,6 +69,7 @@ class StepRun:
         self.counters: dict[str, int] = {}
         self.metrics: dict = {}
         self.persist = persist and os.getenv("OBS_PERSIST", "true").lower() == "true"
+        self.result = None      # set_result(): the value the runner hands to the next task (see set_result)
 
     # ---------------------------------------------------------------- metrics API
     def add(self, **values) -> "StepRun":
@@ -95,6 +96,12 @@ class StepRun:
             if str(value) not in seen:
                 seen.append(str(value))
             self.metrics[key] = ",".join(seen)
+        return self
+
+    def set_result(self, value) -> "StepRun":
+        """The one value the next task needs (e.g. the NF-e lote_id for the dbt vars). On success the runner prints
+        it as the LAST line of stdout, which is what BashOperator pushes to XCom; logs never take that place."""
+        self.result = value
         return self
 
     def set(self, **values) -> "StepRun":

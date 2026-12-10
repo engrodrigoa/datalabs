@@ -84,10 +84,11 @@ import os
 import sys
 from datetime import datetime, timedelta
 
-from airflow.providers.standard.operators.python import ShortCircuitOperator  # type: ignore
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator  # type: ignore
 from airflow.sdk import DAG, Asset, Param, TriggerRule  # type: ignore
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from pipelines.commons.audit_logger import consolidate_dag_audit_logs
 from pipelines.observability.airflow_callbacks import OBS_DAG_CALLBACKS, OBS_DEFAULT_ARGS
 from pipelines.observability.dag_helpers import health_checks, observed_script
 
@@ -164,4 +165,8 @@ with DAG(
 
     check_ai_runtime >> extract >> parse >> chunk >> [load, embed, golden]
     [load, embed] >> data_health
-    [data_health, golden] >> evaluate >> generate
+    # ADR 0001 leaf: audit trail + the run fails if any task failed. Skipped with everything else when the AI
+    # gate short-circuits (ignore_downstream_trigger_rules), so a stack without the AI image writes no audit file.
+    end = PythonOperator(task_id="end", python_callable=consolidate_dag_audit_logs, trigger_rule=TriggerRule.ALL_DONE)
+
+    [data_health, golden] >> evaluate >> generate >> end

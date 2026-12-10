@@ -9,7 +9,7 @@ quarantine. Each item is then checked against the official classification tables
 | Lane | |
 |---|---|
 | **Data** | simulated issuer (`gen_nfe.py`) → inbox → batch (`ctrl.nfe_lote`) → bronze via SQL (`pg_read_file`, insert-only) → dbt: `XMLTABLE` silver → participant SCD2 → gold star schema (`ft_nfe_item`, `ft_nfe_documento`, `ag_nfe_ibscbs_mensal`) |
-| **Observability** | each batch moves `CARREGADO → PROCESSADO`; rejected files are rows in `ctrl.nfe_arquivo_rejeitado`; Elementary volume monitor; board *NF-e (IBS/CBS)* |
+| **Observability** | each batch moves `CARREGADO → PROCESSADO` and is a step run in `audit.pipeline_step_runs` (the ingestion goes through the observability runner: files, loaded, rejected, resends); rejected files are rows in `ctrl.nfe_arquivo_rejeitado`; health checks after each batch (batch stuck in `CARREGADO`, batch in `ERRO`, % rejected files, bronze × silver keys); Elementary volume monitor; board *NF-e (IBS/CBS)* |
 | **Quality** | contracts on silver; custom tests (access-key and CNPJ check digits, cClassTrib × CST, header × item reconciliation of IBS/CBS bases and totals, the 2026 IBS/CBS base rule: vProd − ICMS − PIS − COFINS); business anomalies as `warn` + `store_failures` quarantine in `dq_nfe`; all scoped to the batch in flight |
 
 ## Design points

@@ -40,3 +40,17 @@ def test_one_step_over_several_entities_totals_files():
         step.add(files_total=1).label(entity="x").add(files_ok=1, suspicious_rows=0)
     assert step.counters == {"files_total": 6, "files_ok": 6}
     assert step.metrics["suspicious_rows"] == 0
+
+
+def test_end_leaf_skips_only_when_nothing_ran(monkeypatch):
+    from pipelines.commons import audit_logger
+
+    def states(mapping):
+        monkeypatch.setattr(audit_logger, "_other_task_states", lambda _ctx: mapping)
+
+    states({"aguardar_xml": "skipped", "reservar_lote": "skipped", "ingerir_bronze": "skipped"})
+    assert audit_logger._ran_nothing({}) is True              # a 10-min poll that found no XML
+    states({"aguardar_xml": "success", "reservar_lote": "skipped"})
+    assert audit_logger._ran_nothing({}) is False             # the sensor fired: there is something to audit
+    states({"aguardar_xml": "success", "ingerir_bronze": "failed"})
+    assert audit_logger._ran_nothing({}) is False             # a failure must reach the leaf that turns the run red

@@ -11,6 +11,8 @@ What it adds, with zero changes to the script:
   * alert on partial loads (Telegram / Slack / Discord / generic webhook, if configured);
     hard failures are alerted by the Airflow callbacks after the last retry
   * exit code is preserved, so Airflow semantics do not change (99 = skipped, !=0 = failed)
+  * a value the next task needs (`current_step().set_result(x)`) is printed as the last stdout line on success,
+    which is what BashOperator pushes to XCom
 
 Scripts can enrich the run with volumes via `current_step().add(rows_out=...)`.
 """
@@ -138,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
             severity="warning",
             fields={"dag_id": step.dag_id, "run_id": step.dag_run_id},
         )
+    if step.status == "success" and step.result is not None:
+        # last, after every log line: BashOperator pushes the last stdout line to XCom (current_step().set_result)
+        sys.stderr.flush()
+        print(step.result, flush=True)
     return exit_code
 
 

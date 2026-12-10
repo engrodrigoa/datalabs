@@ -154,3 +154,18 @@ def test_every_runner_task_declares_the_services_its_script_uses(dagbag_and_warn
                                f"{sorted(_declared_requires(cmd))}")
     assert checked >= 20, checked
     assert not missing, missing
+
+
+def test_every_pipeline_dag_ends_in_the_audit_leaf(dagbag_and_warnings):
+    """ADR 0001: one `end` leaf (ALL_DONE) writes the audit trail and fails the run if any task failed. Without
+    it the run's colour depends on whichever task happens to be last (dag_nfe and dag_rag_lc214 missed it)."""
+    from airflow.sdk import TriggerRule  # type: ignore
+
+    single_task = {"dag_observability_health"}       # its only task is the signal: no leaf to add
+    bag, _ = dagbag_and_warnings
+    for dag in bag.dags.values():
+        if dag.dag_id in single_task:
+            continue
+        leaves = {t.task_id for t in dag.tasks if not t.downstream_list}
+        assert leaves == {"end"}, f"{dag.dag_id}: leaves {sorted(leaves)}"
+        assert dag.task_dict["end"].trigger_rule == TriggerRule.ALL_DONE, dag.dag_id

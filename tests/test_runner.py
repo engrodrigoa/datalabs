@@ -114,3 +114,25 @@ def test_the_command_the_dag_builds_is_the_one_the_runner_reads(tmp_path, monkey
     argv = shlex.split(cmd)[4:]                     # drop `python -u -m pipelines.observability.run`
     assert run.main(argv) == 0
     assert seen["requires"] == ("pg",)
+
+
+# ------------------------------------------------------------------ the step's result -> XCom
+def test_result_is_the_last_stdout_line_on_success(tmp_path, capfd):
+    script = _script(tmp_path, """
+        from pipelines.observability import current_step
+        print("a log line the script writes")
+        current_step().set_result(42)
+    """)
+    assert run.main(["test", script, "--step", "with_result"]) == 0
+    out = capfd.readouterr().out.strip().splitlines()
+    assert out[-1] == "42"                       # BashOperator pushes the last line: the lote_id, not a log line
+
+
+def test_no_result_line_when_the_step_fails(tmp_path, capfd):
+    script = _script(tmp_path, """
+        from pipelines.observability import current_step
+        current_step().set_result(42)
+        raise SystemExit(1)
+    """)
+    assert run.main(["test", script, "--step", "failed_with_result"]) == 1
+    assert "42" not in capfd.readouterr().out.strip().splitlines()[-1:]

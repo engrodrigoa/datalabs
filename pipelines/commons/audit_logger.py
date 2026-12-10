@@ -151,12 +151,26 @@ def _collect_task_logs(dag_id: str, run_id: str, ts_nodash: str) -> list:
     return sorted(matching_logs, key=os.path.getmtime)
 
 
-def consolidate_dag_audit_logs(context: dict = None, **kwargs):
+def _ran_nothing(context) -> bool:
+    """True when every other task of the run was skipped (e.g. a sensor with nothing to wait for)."""
+    return not any(state in ("success", "failed", "upstream_failed") for state in _other_task_states(context).values())
+
+
+def consolidate_dag_audit_logs(context: dict = None, skip_if_idle: bool = False, **kwargs):
+    """The `end` leaf of every pipeline DAG (ALL_DONE): audit trail to S3, then fail the run if any task failed.
+
+    skip_if_idle=True (op_kwargs) for DAGs that poll often and usually find nothing (dag_nfe, every 10 min): a run
+    in which every task was skipped writes no audit file; the leaf is skipped instead.
+    """
     context = context if context is not None else kwargs
     dag_run = context.get("dag_run")
     if not dag_run:
         logger.warning("dag_run not found in context, skipping audit consolidation.")
         return
+    if skip_if_idle and _ran_nothing(context):
+        from airflow.sdk.exceptions import AirflowSkipException  # type: ignore
+
+        raise AirflowSkipException("nothing ran in this DAG run (every task skipped): no audit trail to write")
 
     dag_id = dag_run.dag_id
     run_id = context.get("run_id")

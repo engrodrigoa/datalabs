@@ -130,7 +130,11 @@ jobs:
           docker exec "$PG_CID" mkdir -p /tmp/nfe
           docker cp /tmp/nfe/ci-1 "$PG_CID":/tmp/nfe/ci-1
           docker exec "$PG_CID" chmod -R a+rX /tmp/nfe
-          LOTE=$(psql -h localhost -U datalab -d datalab -tAc "SELECT ctrl.fn_nfe_ingerir_lote('ci-1', '/tmp/nfe/ci-1')")
+          # through the runner, like dag_nfe: a step run in the audit, and the lote_id as the LAST stdout line (XCom)
+          python -m pipelines.observability.run nfe pipelines/nfe/nfe01_ingerir_lote.py --step ingerir_bronze \
+            --requires pg -- --lote ci-1 --dir /tmp/nfe/ci-1 | tee /tmp/ingest.log
+          LOTE=$(tail -n 1 /tmp/ingest.log)
+          [[ "$LOTE" =~ ^[0-9]+$ ]] || { echo "the last stdout line is not the lote_id: '$LOTE'"; exit 1; }
           (cd pipelines/dbt_projects && ../../.dbt/bin/dbt build --select tag:nfe --exclude tag:elementary \
              --vars "{nfe_lote_max: $LOTE}" --profiles-dir .)
           psql -h localhost -U datalab -d datalab -c "SELECT ctrl.fn_nfe_finalizar_lotes($LOTE)"
@@ -138,11 +142,16 @@ jobs:
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM ctrl.nfe_lote WHERE status = 'PROCESSADO'")" -eq 1
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM gold.ft_nfe_documento")" -gt 250
       - name: data health checks
-        run: python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on error
+        run: |
+          python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on error
+          python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_nfe --requires pg -- --pipeline nfe --fail-on error
       - name: audit trail was written
         run: |
           psql -h localhost -U datalab -d datalab -c "SELECT pipeline, step, status, rows_out, files_failed FROM audit.pipeline_step_runs ORDER BY started_at"
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM audit.pipeline_step_runs WHERE status='success'")" -ge 3
+          # the NF-e batch is a step run too: files, loaded, and the corrupt files injected by the generator as rejected
+          test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM audit.pipeline_step_runs
+                  WHERE pipeline='nfe' AND step='ingerir_bronze' AND status='success' AND files_ok > 250 AND rows_rejected > 0")" -eq 1
       - name: every Grafana SQL query runs as grafana_ro
         env:
           DASHBOARD_SQL_DSN_DW: postgresql://grafana_ro:ro@localhost:5432/datalab

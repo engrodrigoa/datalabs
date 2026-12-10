@@ -42,8 +42,9 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   emits `datalabs://gold/rtc` -> `dag_rtc_explain`, rtc04, ADR 0022; param `source_sha` = backfill of an older
   release, which does not publish),
   `dag_observability_health` (every 6 h), `dag_setup_infrastructure`
-- `pipelines/{anp,rfb,rag/lc214,rtc}/` — numbered scripts, one per task (`rag/lc214`: legislation RAG, ADR 0010;
-  `rtc`: Receita calculator reference tables, `flyway_replay.py` rebuilds its SQLite from the Flyway scripts, ADR 0019)
+- `pipelines/{anp,rfb,nfe,rag/lc214,rtc}/` — numbered scripts, one per task (`nfe`: orchestration only, the work is
+  SQL; `rag/lc214`: legislation RAG, ADR 0010; `rtc`: Receita calculator reference tables, `flyway_replay.py`
+  rebuilds its SQLite from the Flyway scripts, ADR 0019)
 - `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `dependencies`
   (pg / s3 reachability, the runner's preflight), `s3_client`, `pg_copy`,
   `ai/` (embeddings, context sync, `llm_usage`: shared by the LC 214 steps)
@@ -240,7 +241,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   reconciliation, volume_anomaly — the last one for full-snapshot steps only); model contracts go in dbt tests.
   Guardrails per check: `timeout_s`, `cost: heavy` (full scans: run after their pipeline, not every 6 h),
   `suspended: "<reason>"` (temporary, shows in Grafana).
-  Current state: 43 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
+  Current state: 47 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
 
 **Database / Grafana**
 - DDL lives in `infra/postgres/init/sql/*.sql`, idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`); applied on an empty
