@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cp .env.example .env && docker compose config -q
       - run: docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile ai config -q
+      - run: docker compose --profile streaming config -q
 
   # DAG integrity on the real Airflow 3 runtime (ADR 0017): same Airflow/provider versions as the image
   # (official constraints), the dbt manifest Cosmos reads, and the DagBag the dag-processor uses.
@@ -87,6 +88,31 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U datalab" --health-interval 5s --health-timeout 5s --health-retries 20
+      # NF-e streaming (ADR 0023): the same single-node KRaft config as docker-compose.yml, reached from the runner
+      # at localhost:9092 (the runner is not in the services' network, so every listener advertises localhost)
+      kafka:
+        image: apache/kafka:4.3.2
+        ports: ["9092:9092"]
+        env:
+          KAFKA_NODE_ID: "1"
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT_HOST://:9092,PLAINTEXT://:19092
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT_HOST://localhost:9092,PLAINTEXT://localhost:19092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:29093
+          CLUSTER_ID: bmZlLWRhdGFsYWJzLWthZg
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+          KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+        options: >-
+          --health-cmd "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"
+          --health-interval 5s --health-timeout 10s --health-retries 30
     env:
       DB_HOST: localhost
       DB_PORT: "5432"
@@ -141,6 +167,33 @@ jobs:
           psql -h localhost -U datalab -d datalab -c "SELECT lote_id, status, qtd_arquivos, qtd_carregados, qtd_rejeitados, qtd_reenvios FROM ctrl.nfe_lote"
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM ctrl.nfe_lote WHERE status = 'PROCESSADO'")" -eq 1
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM gold.ft_nfe_documento")" -gt 250
+      # NF-e streaming (ADR 0023): a real broker. The generator's answer key becomes the assertions: every message
+      # the broker confirmed has exactly one outcome, the bronze holds each one once, and after dbt the bronze x
+      # silver reconciliation (health checks below) covers both paths, files and Kafka.
+      - name: NF-e streaming — Kafka -> consumer -> bronze -> dbt (tag:nfe)
+        env:
+          KAFKA_BOOTSTRAP_SERVERS: localhost:9092
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python scripts/nfe/gen_nfe.py --sink kafka --n 200 --seed 11 --data-ini 2026-07-01 --data-fim 2026-09-30 \
+            --defect-rate 0.05 --dup-rate 0.02 --corrupt-rate 0.02 --envelope-invalido-rate 0.03 | tee /tmp/gen-kafka.log
+          python -m pipelines.nfe.stream_consumer --until-idle 10 --max-seconds 180
+          SENT=$(sed -n 's/^kafka: \([0-9]*\) mensagens confirmadas.*/\1/p' /tmp/gen-kafka.log)
+          CORRUPT=$(sed -n 's/.*corrompidos=\([0-9]*\).*/\1/p' /tmp/gen-kafka.log)
+          ENVELOPE=$(sed -n 's/.*envelope_invalido=\([0-9]*\).*/\1/p' /tmp/gen-kafka.log)
+          read -r MSGS LANDED REJECTED CONTRACT <<< "$(psql -h localhost -U datalab -d datalab -tA -F ' ' -c \
+            "SELECT sum(mensagens), sum(carregadas), sum(rejeitadas), sum(contrato) FROM ctrl.nfe_stream_batch")"
+          BRONZE=$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM landing_nfe.nfe_xml WHERE arquivo LIKE 'kafka:%'")
+          echo "sent=$SENT consumed=$MSGS landed=$LANDED bronze=$BRONZE rejected=$REJECTED (corrupt notes $CORRUPT) contract=$CONTRACT (expected $ENVELOPE)"
+          test "$MSGS" -eq "$SENT"              # nothing lost between the broker and the consumer
+          test "$BRONZE" -eq "$LANDED"          # every landed message is one bronze row
+          test "$CONTRACT" -eq "$ENVELOPE"      # every keyless message stopped at the edge
+          test "$REJECTED" -ge "$CORRUPT"       # every truncated note was quarantined (a resent one twice)
+          LOTE=$(psql -h localhost -U datalab -d datalab -tAc "SELECT max(lote_id) FROM ctrl.nfe_lote WHERE status = 'CARREGADO'")
+          (cd pipelines/dbt_projects && ../../.dbt/bin/dbt build --select tag:nfe --exclude tag:elementary \
+             --vars "{nfe_lote_max: $LOTE}" --profiles-dir .)
+          psql -h localhost -U datalab -d datalab -c "SELECT ctrl.fn_nfe_finalizar_lotes($LOTE)"
+          test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM ctrl.nfe_lote WHERE status = 'CARREGADO'")" -eq 0
       - name: data health checks
         run: |
           python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on error

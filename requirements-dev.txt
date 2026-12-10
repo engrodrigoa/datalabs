@@ -9,3 +9,4 @@ python-dotenv
 requests
 boto3
 moto[s3]>=5,<6     # S3 emulator for the lake tests (tests/test_lc214_lake.py)
+confluent-kafka==2.15.1   # NF-e streaming (ADR 0023): same version the Airflow constraints pin

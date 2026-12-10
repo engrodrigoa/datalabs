@@ -28,6 +28,7 @@ work there (the runbooks show the `docker compose exec -T airflow-scheduler ...`
 | AI | sentence-transformers on CPU torch, `intfloat/multilingual-e5-small` (384 dims, pinned to HF commit `614241f6`), Ollama `qwen2.5:3b` (`LC214_GEN_MODEL`, profile `ai`) |
 | Analytics app | Streamlit 1.66.1 (+ Altair), own venv `.venv-anp`, `apps/anp_dashboard` (ADR 0016) |
 | Observability | Loki 2.9.2 + Promtail 2.9.2 (EOL, ADR 0003), statsd-exporter → Prometheus v2.53.0, Grafana 12.0.0 |
+| Streaming | `apache/kafka:4.3.2` single-node KRaft (profile `streaming`) + `confluent-kafka` 2.15.1 (pinned by the Airflow constraints), ADR 0023 |
 
 Airflow deps are resolved against the official Airflow constraints; AI deps are installed with every
 existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
@@ -46,7 +47,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   SQL; `rag/lc214`: legislation RAG, ADR 0010; `rtc`: Receita calculator reference tables, `flyway_replay.py`
   rebuilds its SQLite from the Flyway scripts, ADR 0019)
 - `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `dependencies`
-  (pg / s3 reachability, the runner's preflight), `s3_client`, `pg_copy`,
+  (pg / s3 reachability, the runner's preflight), `s3_client`, `kafka_client` (topics, client configs), `pg_copy`,
   `ai/` (embeddings, context sync, `llm_usage`: shared by the LC 214 steps)
 - `pipelines/observability/` — runner, step tracker, `checks.py` + `checks.yml`, alerting, Airflow callbacks, `dag_helpers`
 - `pipelines/dbt_projects/` — staging (views, `stg`) → silver (tables) → gold (star schemas); tags `anp`, `rfb`, `nfe`, `rtc`
@@ -59,7 +60,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - `docs/case-study/lc214-rag.md` — end-to-end study guide of the LC 214 RAG (pt-BR): why each step, metric, failure mode
 - `README.md` is written for a technical reviewer: short, one row per product. Detail lives in
   `docs/products/<product>.md` (three lanes each), `docs/observability.md` and the runbook; keep it that way
-- `docs/adr/` (0001–0022), `docs/runbook-rebuild.md` (start without make, rebuild, troubleshooting),
+- `docs/adr/` (0001–0023), `docs/runbook-rebuild.md` (start without make, rebuild, troubleshooting),
   `docs/nfe/README.md`, `tests/`
 
 ## Architecture decisions (summaries — read the ADR before contradicting one)
@@ -208,6 +209,16 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   / `pendente` rows, `RTC_EXPLAIN_MAX_MINUTES` (80) per run, golden cases first then grouped by anchors (shared
   prefix). Gate vs `explain_baseline.yml` (measured 2026-12-02: 94.5% explained, 0 numbers without source);
   10 golden cases with a human `review` (verdict + sha). Checks `rtc_explain_*`.
+- **0023 NF-e streaming (Kafka):** a second way into the NF-e, not a new product. `apache/kafka` KRaft single node
+  (profile `streaming`, volume `kafka_data`, auto-create off: `kafka_client.ensure_topics` owns `nfe.documento` (3
+  partitions, key = access key) and `nfe.documento.dlq`). Producer `gen_nfe.py --sink kafka` (acks=all, idempotent,
+  header `schema_version=1`, `--envelope-invalido-rate`). Consumer `pipelines/nfe/stream_consumer.py`, service
+  `nfe-stream-consumer` (not a DAG task): envelope contract at the edge -> `ctrl.fn_nfe_ingerir_mensagens` (the SAME
+  per-XML rule as files, `ctrl.fn_nfe_ingerir_xml`) with `arquivo = kafka:<topic>:p<NNN>:o<NNNNNNNNNNNN>` (zero-padded:
+  the silver's `arquivo desc` is offset order; unique: redelivery = `reentregue`) -> `ctrl.nfe_stream_batch` row ->
+  DB commit -> DLQ flush -> offset commit; any failure exits (let it crash, resume from the committed offset). The
+  batch is a `ctrl.nfe_lote` with `origem = 'kafka'`, transformed by dbt like a file batch. No Spark (ADR 0002).
+  Not covered yet: NF-e events (cancellation), Schema Registry, CDC.
 
 ## Development rules
 
@@ -263,6 +274,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   `prometheus_data`/`loki_data` by name, keep `hf_cache`, `ollama_data` and `./datasource` (RFB ZIPs ~21 min).
   Removing `pg_data` also drops the audit history Grafana trends on and the LC 214 serving tables and vectors.
 - Optional layers degrade explicitly: no AI image -> RAG DAG exits 99 and its checks are `skipped` (`requires: ai`).
+  Streaming is a compose profile (`streaming`): without it the NF-e arrives only as files, nothing else changes.
 - Images stay pinned (by digest when the publisher is not well established); `image-availability.yml` checks weekly
   that every pinned image still exists.
 
