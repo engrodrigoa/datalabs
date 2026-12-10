@@ -489,6 +489,13 @@ NFE_SAUDE = [{"type": "value", "options": {
     "atrasado": {"text": "⏸ atrasado", "color": SERIOUS, "index": 3},
     "erro": {"text": "✖ erro", "color": CRITICAL, "index": 4},
 }}]
+NFE_STREAM_SAUDE = [{"type": "value", "options": {
+    "consumindo": {"text": "▶ consumindo", "color": GOOD, "index": 0},
+    "parado": {"text": "■ parado", "color": NEUTRAL, "index": 1},
+    "parado_com_lag": {"text": "⏸ parado com lag", "color": WARN, "index": 2},
+    "sem_heartbeat": {"text": "✖ sem heartbeat", "color": SERIOUS, "index": 3},
+    "falhou": {"text": "✖ falhou", "color": CRITICAL, "index": 4},
+}}]
 NFE_TESTS = "test_unique_id ILIKE '%nfe%'"
 
 
@@ -521,7 +528,7 @@ def nfe_fiscal() -> Board:
         WHERE status = 'PROCESSADO' AND $__timeFilter(recebido_em)""", unit="s", color_mode="none",
                desc="Da reserva do lote ao fim do dbt."), 4, 4)
     b.add(table("Últimos lotes", """
-        SELECT lote_id, nome_lote, saude, qtd_arquivos AS arquivos, qtd_carregados AS carregados,
+        SELECT lote_id, origem, nome_lote, saude, qtd_arquivos AS arquivos, qtd_carregados AS carregados,
                qtd_rejeitados AS rejeitados, qtd_reenvios AS reenvios,
                ROUND(seg_ingestao::numeric, 1) AS ingestao_s, ROUND(seg_transformacao::numeric, 1) AS dbt_s,
                recebido_em, mensagem
@@ -534,6 +541,44 @@ def nfe_fiscal() -> Board:
                qtd_reenvios AS reenvios
         FROM obs.v_nfe_lote WHERE $__timeFilter(recebido_em) ORDER BY 1""", fmt="time_series")],
         draw="bars", color_overrides={"rejeitados": CRITICAL, "reenvios": WARN}), 10, 9)
+
+    # ------------------------------------------------------------- streaming (ADR 0023)
+    b.row("Streaming — Kafka → bronze (ADR 0023 · obs.v_nfe_stream_*)")
+    b.add(stat("Consumers com problema", """
+        SELECT COUNT(*) FROM obs.v_nfe_stream_consumer
+        WHERE saude IN ('falhou', 'sem_heartbeat', 'parado_com_lag')""", thresholds=ZERO_GOOD_WARN,
+               desc="Falhou (reinicia sozinho), sem heartbeat há 2 min, ou parado com mensagens no tópico."), 5, 4)
+    b.add(stat("Lag atual", """
+        SELECT COALESCE(SUM(lag), 0) FROM obs.v_nfe_stream_consumer WHERE status = 'consumindo'""",
+               unit="short", thresholds=ZERO_GOOD_WARN,
+               desc="Mensagens no tópico que o grupo ainda não commitou."), 5, 4)
+    b.add(stat("Mensagens consumidas", """
+        SELECT COALESCE(SUM(mensagens), 0) FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em)""",
+               unit="short", color_mode="none"), 5, 4)
+    b.add(stat("Para a DLQ", """
+        SELECT COALESCE(SUM(dlq), 0) FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em)""",
+               thresholds=ZERO_GOOD_WARN,
+               desc="Envelope inválido (sem chave, schema desconhecido) + XML inválido: tópico nfe.documento.dlq."), 5, 4)
+    b.add(stat("Latência p95 produção → bronze", """
+        SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY latencia_max_ms) / 1000.0 FROM obs.v_nfe_stream_batch
+        WHERE $__timeFilter(registrado_em)""", unit="s", color_mode="none", decimals=1,
+               desc="Do timestamp da mensagem ao commit na bronze (o gold anda no ritmo do dag_nfe)."), 4, 4)
+    b.add(table("Consumers", """
+        SELECT consumer, saude, lag, ROUND(seg_sem_heartbeat::numeric) AS seg_sem_heartbeat, heartbeat_em,
+               iniciado_em, mensagem
+        FROM obs.v_nfe_stream_consumer ORDER BY heartbeat_em DESC""", status_cols=(),
+                overrides=[{"matcher": {"id": "byName", "options": "saude"},
+                            "properties": [{"id": "mappings", "value": NFE_STREAM_SAUDE},
+                                           {"id": "custom.cellOptions", "value": {"type": "color-text"}}]}]), 10, 8)
+    b.add(timeseries("Mensagens por micro-lote", [sql_target("""
+        SELECT registrado_em AS time, carregadas, reentregues, dlq
+        FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em) ORDER BY 1""", fmt="time_series")],
+        draw="bars", stack=True, color_overrides={"dlq": CRITICAL, "reentregues": WARN},
+        desc="reentregues: a mesma mensagem de novo (crash entre o commit no banco e o do offset), nunca duplicada."),
+          7, 8)
+    b.add(timeseries("Lag e latência", [sql_target("""
+        SELECT registrado_em AS time, lag, latencia_max_ms / 1000.0 AS latencia_max_s
+        FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em) ORDER BY 1""", fmt="time_series")]), 7, 8)
 
     # ------------------------------------------------------------- qualidade
     b.row("Qualidade de dados — testes dbt (Elementary) e quarentena (dq_nfe)")

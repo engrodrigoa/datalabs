@@ -6,13 +6,17 @@ Os dados são 100% sintéticos. A estrutura é validada contra os XSDs oficiais 
 
 ```
 gen_nfe.py (sistema de origem simulado)
-   │  escrita atômica
-   ▼
-datasource/nfe/inbox/*.xml
-   │  dag_nfe: FileSensor ─► reservar_lote (mv → processando/<lote>)
-   ▼
-ctrl.fn_nfe_ingerir_lote()  ── SQL: pg_read_file + XMLPARSE ──►  landing_nfe.nfe_xml   (BRONZE, imutável)
-   │                                                     └─►  ctrl.nfe_arquivo_rejeitado
+   │  escrita atômica                          │  --sink kafka (ADR 0023)
+   ▼                                           ▼
+datasource/nfe/inbox/*.xml                Kafka nfe.documento (key = chave)
+   │  dag_nfe: FileSensor ─► reservar_lote     │  nfe-stream-consumer: contrato do envelope
+   │  (mv → processando/<lote>)                │  (inválido → nfe.documento.dlq), micro-lote
+   ▼                                           ▼
+ctrl.fn_nfe_ingerir_lote()          ctrl.fn_nfe_ingerir_mensagens()
+   └──────────────┬────────────────────────────┘
+                  ▼  ctrl.fn_nfe_ingerir_xml(): a MESMA regra (XMLPARSE + chave), para os dois caminhos
+landing_nfe.nfe_xml   (BRONZE, imutável) ──► ctrl.nfe_arquivo_rejeitado
+   │  dag_nfe: lotes_pendentes = maior lote CARREGADO (arquivo ou Kafka)
    ▼  dbt (Cosmos, tag:nfe) — só lotes CARREGADO
 stg_nfe__xml ─► int_nfe__xml_vigente (reenvio: vale o mais recente)
    ├─► silver.nfe_nota            XMLTABLE, contrato, merge por chave        (SILVER)

@@ -55,11 +55,16 @@ Constraints that shaped the decision:
   `ctrl.nfe_stream_batch` has a CHECK that every message has exactly one outcome
   (`mensagens = carregadas + reentregues + rejeitadas + contrato`).
 * **Transformation:** unchanged. A Kafka micro-batch is a `ctrl.nfe_lote` row with `origem = 'kafka'`, born
-  `CARREGADO`; dbt (`tag:nfe`) transforms it with the file batches, by lote id (ADR 0006). Streaming ingestion,
-  micro-batch transformation: the bronze is seconds behind the topic, the gold as far as the next dbt run.
+  `CARREGADO`; dbt (`tag:nfe`) transforms it with the file batches, by lote id (ADR 0006). In `dag_nfe`,
+  `lotes_pendentes` (runner step, NONE_FAILED) sets the dbt ceiling to the highest `CARREGADO` batch of either
+  origin, so a run with no file still transforms the stream, and the FileSensor waits 60 s instead of 9 min (a
+  late file is the next run's, as before). Streaming ingestion, micro-batch transformation: the bronze is seconds
+  behind the topic, the gold at most one `dag_nfe` run (10 min).
 * **Observability:** `ctrl.nfe_stream_batch` (counts, lag after the batch, produce → bronze latency p50/max from the
   messages' own timestamps, offsets) and a heartbeat per consumer (`ctrl.nfe_stream_consumer`); views
-  `obs.v_nfe_stream_batch` / `obs.v_nfe_stream_consumer` (`saude`: falhou, sem_heartbeat, parado_com_lag).
+  `obs.v_nfe_stream_batch` / `obs.v_nfe_stream_consumer` (`saude`: falhou, sem_heartbeat, parado_com_lag);
+  checks `nfe_stream_consumer_unhealthy`, `nfe_stream_landed_vs_bronze` (error, tolerance 0),
+  `nfe_stream_dlq_pct_last_7d`, `nfe_stream_latency_p95_last_24h`; a *Streaming* row on the NF-e board.
 
 **Consequences.**
 

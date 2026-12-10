@@ -169,3 +169,20 @@ def test_every_pipeline_dag_ends_in_the_audit_leaf(dagbag_and_warnings):
         leaves = {t.task_id for t in dag.tasks if not t.downstream_list}
         assert leaves == {"end"}, f"{dag.dag_id}: leaves {sorted(leaves)}"
         assert dag.task_dict["end"].trigger_rule == TriggerRule.ALL_DONE, dag.dag_id
+
+
+def test_dag_nfe_transforms_kafka_batches_even_without_files(dagbag_and_warnings):
+    """ADR 0023: Kafka micro-batches are CARREGADO lotes too. The dbt ceiling comes from lotes_pendentes, which must
+    run when this run found no file (NONE_FAILED), and only a run that reserved a folder may archive it."""
+    from airflow.sdk import TriggerRule  # type: ignore
+
+    bag, _ = dagbag_and_warnings
+    dag = bag.dags["dag_nfe"]
+    t = dag.task_dict
+    assert t["lotes_pendentes"].trigger_rule == TriggerRule.NONE_FAILED
+    assert "ingerir_bronze" in t["lotes_pendentes"].upstream_task_ids
+    assert {"ingerir_bronze", "finalizar_lote"} <= t["arquivar_lote"].upstream_task_ids
+    assert t["arquivar_lote"].trigger_rule == TriggerRule.ALL_SUCCESS
+    assert t["aguardar_xml"].timeout <= 60                       # a run without files cannot hold the stream back
+    dbt_vars = [task for task in dag.tasks if task.task_id.startswith("dbt_nfe.")][0].vars
+    assert "task_ids='lotes_pendentes'" in str(dbt_vars)

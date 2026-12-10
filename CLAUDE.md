@@ -36,7 +36,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 ## Repository map
 
 - `airflow/dags/` — `dag_dbt_anp` (Mon 06:00, 3 h run deadline), `dag_rfb` (manual, params `ref_month`, `dev_mode`) → asset
-  `datalabs://landing/rfb` → `dag_rfb_dw_dbt`, `dag_nfe` (FileSensor, every 10 min), `dag_rag_lc214` (Mon 06:40,
+  `datalabs://landing/rfb` → `dag_rfb_dw_dbt`, `dag_nfe` (every 10 min: FileSensor 60 s for files, then every CARREGADO batch, file or Kafka, ADR 0023), `dag_rag_lc214` (Mon 06:40,
   LC 214 lc01→lc04a/lc04c + golden contract → lc05 gate → lc06 generation; asset `datalabs://silver/lc214`),
   `dag_rtc_ref` (daily 06:20 OR asset `datalabs://serving/lc214` emitted by `dag_rag_lc214.load_postgres`; official
   cClassTrib/NCM tables -> `ref_rtc` -> `link_lc214` (rtc03, ADR 0021) -> NF-e adherence, ADR 0019; `publish_rtc`
@@ -217,7 +217,9 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   per-XML rule as files, `ctrl.fn_nfe_ingerir_xml`) with `arquivo = kafka:<topic>:p<NNN>:o<NNNNNNNNNNNN>` (zero-padded:
   the silver's `arquivo desc` is offset order; unique: redelivery = `reentregue`) -> `ctrl.nfe_stream_batch` row ->
   DB commit -> DLQ flush -> offset commit; any failure exits (let it crash, resume from the committed offset). The
-  batch is a `ctrl.nfe_lote` with `origem = 'kafka'`, transformed by dbt like a file batch. No Spark (ADR 0002).
+  batch is a `ctrl.nfe_lote` with `origem = 'kafka'`; `dag_nfe.lotes_pendentes` (NONE_FAILED, so also on runs with
+  no file) sets the dbt ceiling to the highest CARREGADO batch of either origin. No Spark (ADR 0002). Checks
+  `nfe_stream_*` (consumer health, landed = bronze, DLQ %, produce -> bronze latency); board *NF-e* row Streaming.
   Not covered yet: NF-e events (cancellation), Schema Registry, CDC.
 
 ## Development rules
@@ -252,7 +254,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   reconciliation, volume_anomaly — the last one for full-snapshot steps only); model contracts go in dbt tests.
   Guardrails per check: `timeout_s`, `cost: heavy` (full scans: run after their pipeline, not every 6 h),
   `suspended: "<reason>"` (temporary, shows in Grafana).
-  Current state: 47 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
+  Current state: 51 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
 
 **Database / Grafana**
 - DDL lives in `infra/postgres/init/sql/*.sql`, idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`); applied on an empty

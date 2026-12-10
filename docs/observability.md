@@ -55,7 +55,7 @@ optional LLM layer is not, because lc06 / rtc04 skip (99) on purpose when Ollama
   error_after_hours: 408
 ```
 
-47 checks run at the end of every pipeline **and** every 6 hours in `dag_observability_health`, so a source that
+51 checks run at the end of every pipeline **and** every 6 hours in `dag_observability_health`, so a source that
 silently stops publishing is detected even when no DAG runs. Each check carries guardrails: `timeout_s` (a slow query
 ends as `error`, never hangs the DAG), `cost: heavy` (full scans run after their own pipeline, not in the 6-hourly
 sweep) and `suspended: "<reason>"` (recorded as `skipped` with the reason, visible in Grafana).

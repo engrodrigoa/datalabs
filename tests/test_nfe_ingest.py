@@ -69,3 +69,21 @@ def test_ingest_passes_the_batch_as_bind_parameters():
     assert ing.ingest(Conn(), "20261210T120000", "/mnt/datasource/nfe/processando/x", "manual__1") == LOTE
     assert calls[0] == (ing.INGEST_SQL, ("20261210T120000", "/mnt/datasource/nfe/processando/x", "manual__1"))
     assert calls[1] == (ing.LOTE_SQL, (7,)) and Conn.committed
+
+
+# ------------------------------------------------------------------ lotes_pendentes (both ways in, ADR 0023)
+from pipelines.nfe import nfe02_lotes_pendentes as pend  # noqa: E402
+
+
+def test_pending_batches_set_the_dbt_ceiling(monkeypatch):
+    monkeypatch.setattr(pend, "log_event", lambda *a, **k: None)
+    assert pend.decide((39, 3, 2, 1, 12.34)) == pend.EXIT_OK
+    s = current_step()
+    assert s.result == 39                                       # -> nfe_lote_max of dbt and of the finalisation
+    assert s.metrics == {"lotes": 3, "lotes_kafka": 2, "lotes_arquivo": 1, "espera_max_s": 12.3}
+
+
+def test_nothing_pending_skips_the_rest_of_the_run(monkeypatch):
+    monkeypatch.setattr(pend, "log_event", lambda *a, **k: None)
+    assert pend.decide((None, 0, 0, 0, None)) == pend.EXIT_NOTHING
+    assert current_step().result is None

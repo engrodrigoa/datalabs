@@ -240,6 +240,54 @@ checks:
     compare_query: SELECT COUNT(*) FROM silver.nfe_nota
     tolerance_pct: 0
 
+  # NF-e streaming (ADR 0023). All 0 / pass while the profile `streaming` was never started (no consumer, no batch).
+  - name: nfe_stream_consumer_unhealthy
+    pipeline: nfe
+    dataset: ctrl.nfe_stream_consumer
+    type: threshold
+    severity: warn
+    # failed (the container restarts it), no heartbeat for 2 min while `consumindo` (a dead process), or stopped with
+    # messages still in the topic (work left behind). A clean stop with lag 0 is fine.
+    query: >
+      SELECT COUNT(*) FROM obs.v_nfe_stream_consumer WHERE saude IN ('falhou', 'sem_heartbeat', 'parado_com_lag')
+    max: 0
+
+  - name: nfe_stream_landed_vs_bronze
+    pipeline: nfe
+    dataset: landing_nfe.nfe_xml
+    type: reconciliation
+    # every message the consumer counted as landed is one bronze row with a Kafka coordinate, and vice versa: a
+    # difference is a batch row without its data, or bronze rows deleted behind the stream's back
+    left_label: stream_carregadas
+    query: SELECT COALESCE(SUM(carregadas), 0) FROM ctrl.nfe_stream_batch
+    right_label: bronze_kafka
+    compare_query: SELECT COUNT(*) FROM landing_nfe.nfe_xml WHERE arquivo LIKE 'kafka:%'
+    tolerance_pct: 0
+
+  - name: nfe_stream_dlq_pct_last_7d
+    pipeline: nfe
+    dataset: ctrl.nfe_stream_batch
+    type: threshold
+    severity: warn
+    # invalid envelope + invalid XML, of all messages consumed. The demo injects ~1% (0.5% truncated, 0.5% keyless);
+    # above 3% a producer is misconfigured: the messages are safe in nfe.documento.dlq, the trend is the signal
+    query: >
+      SELECT COALESCE(100.0 * SUM(rejeitadas + contrato) / NULLIF(SUM(mensagens), 0), 0) FROM ctrl.nfe_stream_batch
+      WHERE registrado_em >= now() - interval '7 days'
+    max: 3.0
+
+  - name: nfe_stream_latency_p95_last_24h
+    pipeline: nfe
+    dataset: ctrl.nfe_stream_batch
+    type: threshold
+    severity: warn
+    # seconds from the message's own timestamp to its bronze commit (p95 of each batch's slowest message). A batch
+    # waits up to NFE_STREAM_BATCH_WAIT_S (5 s); a minute means the consumer is falling behind or was down
+    query: >
+      SELECT COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY latencia_max_ms) / 1000.0, 0)
+      FROM ctrl.nfe_stream_batch WHERE registrado_em >= now() - interval '24 hours'
+    max: 60
+
   # ------------------------------------------------------------------ LC 214/2025 (legislation RAG, ADR 0010)
   # The law lives in Parquet until lc04 loads it: these checks read the step audit, which every run writes.
   - name: lc214_source_watch_freshness
