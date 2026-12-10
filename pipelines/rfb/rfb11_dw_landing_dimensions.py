@@ -16,8 +16,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")
 
 from pipelines.commons.env_loader import rfb_reference
 
-from pipelines.commons.s3_client import get_s3_client, test_s3_connection
-from pipelines.commons.dw_client import get_sqla_engine, test_pg_connection
+from pipelines.commons.s3_client import get_s3_client
+from pipelines.commons.dw_client import get_sqla_engine
 from pipelines.commons.logger import get_logger
 from pipelines.commons.dw_landing_rfb import processar_arquivos_landing
 
@@ -58,9 +58,6 @@ def ddl_dominio(tabela: str) -> str:
 
 
 def processar_landing_dominios():
-    test_s3_connection()
-    test_pg_connection()
-
     s3_client = get_s3_client()
     engine = get_sqla_engine()
 

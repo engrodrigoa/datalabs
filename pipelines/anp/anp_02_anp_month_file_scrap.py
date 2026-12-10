@@ -19,7 +19,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")
 
 # IMPORTANTE: Certifique-se de que DIR_ANP_LANDING_MONTH esteja mapeado no env_loader.py
 from pipelines.commons.env_loader import DIR_ANP_LANDING_MONTH
-from pipelines.commons.dw_client import get_sqla_engine, test_pg_connection
+from pipelines.commons.dw_client import get_sqla_engine
 from pipelines.commons.logger import get_logger
 from pipelines.observability import current_step
 
@@ -142,7 +142,6 @@ def insert_monitoring_record(record: dict):
 # PIPELINE
 # ==========================================
 def main():
-    test_pg_connection()
     engine = get_sqla_engine()
     dir_input = Path(DIR_ANP_LANDING_MONTH)
 

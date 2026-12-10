@@ -111,8 +111,8 @@ jobs:
         run: |
           python scripts/generate_sample_anp.py datasource/anp --drifted
           psql -h localhost -U datalab -d datalab -c "INSERT INTO ctrl.anp_metadata_semanal VALUES (current_date, now(), 'SUCESSO')"
-          python -m pipelines.observability.run anp pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal
-          python -m pipelines.observability.run anp pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal
+          python -m pipelines.observability.run anp pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal --requires pg
+          python -m pipelines.observability.run anp pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal --requires pg
       - name: dbt build (ANP) + Elementary
         working-directory: pipelines/dbt_projects
         run: |
@@ -138,7 +138,7 @@ jobs:
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM ctrl.nfe_lote WHERE status = 'PROCESSADO'")" -eq 1
           test "$(psql -h localhost -U datalab -d datalab -tAc "SELECT count(*) FROM gold.ft_nfe_documento")" -gt 250
       - name: data health checks
-        run: python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp -- --pipeline anp --fail-on error
+        run: python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on error
       - name: audit trail was written
         run: |
           psql -h localhost -U datalab -d datalab -c "SELECT pipeline, step, status, rows_out, files_failed FROM audit.pipeline_step_runs ORDER BY started_at"

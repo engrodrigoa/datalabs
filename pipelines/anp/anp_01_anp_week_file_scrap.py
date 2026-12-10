@@ -34,7 +34,7 @@ LINKS_DOWNLOAD = {
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from pipelines.commons.env_loader import  DIR_ANP_LANDING_WEEK
-from pipelines.commons.dw_client import get_sqla_engine, test_pg_connection
+from pipelines.commons.dw_client import get_sqla_engine
 from pipelines.commons.logger import get_logger
 from pipelines.observability import current_step
 
@@ -111,7 +111,6 @@ def registrar_metadado_banco(data_site, status, schema, tabela): #, string_conex
 # PIPELINE
 # ==========================================
 def main():
-    test_pg_connection()
     engine = get_sqla_engine()
     dir_input = Path(DIR_ANP_LANDING_WEEK)
     logger.info(f"web scrapping initiated on https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/serie-historica-de-precos-de-combustiveis : {datetime.now()}")

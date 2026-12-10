@@ -91,13 +91,13 @@ demo: ## run the ANP pipeline end to end (real data from gov.br/anp)
 
 DBT := cd /opt/airflow/pipelines/dbt_projects && /opt/airflow/dbt_venv/bin/dbt
 demo-offline: sample-data ## no internet: synthetic ANP files -> landing -> dbt -> health checks
-	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal
-	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal
+	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal --requires pg
+	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal --requires pg
 	$(AF) bash -c "$(DBT) run --select elementary --profiles-dir . && $(DBT) build --select tag:anp --profiles-dir ."
-	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp -- --pipeline anp --fail-on never
+	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on never
 
 health: ## run all data health checks now
-	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_manual -- --pipeline all --fail-on never
+	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_manual --requires pg -- --pipeline all --fail-on never
 
 dbt-deps: ## install/refresh dbt packages (only when packages.yml changes; DAGs never run `dbt deps`)
 	docker compose exec -T airflow-scheduler /opt/airflow/dbt_venv/bin/dbt deps --project-dir /opt/airflow/pipelines/dbt_projects --profiles-dir /opt/airflow/pipelines/dbt_projects

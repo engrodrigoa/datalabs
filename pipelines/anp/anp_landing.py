@@ -21,7 +21,7 @@ import polars as pl
 from sqlalchemy import text
 
 from pipelines.commons.anp_metrics import log_batch_metrics
-from pipelines.commons.dw_client import get_sqla_engine, test_pg_connection
+from pipelines.commons.dw_client import get_sqla_engine
 from pipelines.commons.logger import get_logger, log_event
 from pipelines.commons.pg_copy import copy_dataframe
 from pipelines.observability import current_step
@@ -81,7 +81,6 @@ def run_landing(kind: str) -> int:
 
     input_dir = Path(DIR_ANP_LANDING_WEEK if kind == "semanal" else DIR_ANP_LANDING_MONTH)
     validate_env({"input_dir": str(input_dir)})
-    test_pg_connection()
     engine = get_sqla_engine()
 
     pattern = str(input_dir / "*.csv") if kind == "semanal" else str(input_dir / "**" / "*.csv")

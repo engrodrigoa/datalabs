@@ -50,7 +50,7 @@ with DAG(
 ) as dag:
 
     # 80 min of calls (RTC_EXPLAIN_MAX_MINUTES) + one call in flight (LC214_GEN_TIMEOUT_S, 600 s) + margin
-    explain = observed_script("explain_cclasstrib", "rtc", "rtc/rtc04_explain.py", args=f"--gate {FORCE}",
+    explain = observed_script("explain_cclasstrib", "rtc", "rtc/rtc04_explain.py", args=f"--gate {FORCE}", requires="pg",
                               execution_timeout=timedelta(minutes=100))
     # NONE_FAILED: also after a skipped run (the checks still say how many rows are pending); a failure stays red
     data_health = health_checks("rtc_explain", trigger_rule=TriggerRule.NONE_FAILED)

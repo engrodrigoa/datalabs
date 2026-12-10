@@ -105,12 +105,12 @@ with DAG(
 ) as dag:
 
     # exit 99 -> SKIPPED (BashOperator's default skip_on_exit_code): "the reference is already up to date"
-    fetch_source = observed_script("fetch_source", "rtc", "rtc/rtc01_fetch.py", args=f"{FORCE} {SOURCE_SHA}",
+    fetch_source = observed_script("fetch_source", "rtc", "rtc/rtc01_fetch.py", args=f"{FORCE} {SOURCE_SHA}", requires="s3",
                                    execution_timeout=timedelta(minutes=10))
-    load_reference = observed_script("load_reference", "rtc", "rtc/rtc02_load.py", args=FORCE,
+    load_reference = observed_script("load_reference", "rtc", "rtc/rtc02_load.py", args=FORCE, requires=("pg", "s3"),
                                      trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=10))
     # exit 99 -> SKIPPED: same (reference, law, bridge version), or the law is not served (no AI profile)
-    link_lc214 = observed_script("link_lc214", "rtc", "rtc/rtc03_lc214.py", args=FORCE,
+    link_lc214 = observed_script("link_lc214", "rtc", "rtc/rtc03_lc214.py", args=FORCE, requires="pg",
                                  trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=5))
     gate = EmptyOperator(task_id="gate", trigger_rule=TriggerRule.NONE_FAILED)
 

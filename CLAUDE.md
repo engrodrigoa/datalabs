@@ -44,7 +44,8 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   `dag_observability_health` (every 6 h), `dag_setup_infrastructure`
 - `pipelines/{anp,rfb,rag/lc214,rtc}/` — numbered scripts, one per task (`rag/lc214`: legislation RAG, ADR 0010;
   `rtc`: Receita calculator reference tables, `flyway_replay.py` rebuilds its SQLite from the Flyway scripts, ADR 0019)
-- `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `s3_client`, `pg_copy`,
+- `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `dependencies`
+  (pg / s3 reachability, the runner's preflight), `s3_client`, `pg_copy`,
   `ai/` (embeddings, context sync, `llm_usage`: shared by the LC 214 steps)
 - `pipelines/observability/` — runner, step tracker, `checks.py` + `checks.yml`, alerting, Airflow callbacks, `dag_helpers`
 - `pipelines/dbt_projects/` — staging (views, `stg`) → silver (tables) → gold (star schemas); tags `anp`, `rfb`, `nfe`, `rtc`
@@ -211,7 +212,11 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 
 **Pipelines**
 - Every script runs through the observability runner (`observed_script` / `observed_module` in `dag_helpers.py`).
-  Exit codes: `0` success, `99` skipped (no new data), anything else failed. Never return 0 when nothing loaded.
+  Exit codes: `0` success, `99` skipped (no new data), `75` a required service is down, anything else failed.
+  Never return 0 when nothing loaded.
+- Declare the services a step needs in the DAG (`requires=("pg", "s3")`); the runner checks them before the script
+  (`pipelines/commons/dependencies.py`). Scripts do not call `test_pg_connection()` / `test_s3_connection()`.
+  Optional layers (Ollama) are never a preflight: their steps skip (99) when the layer is not up.
 - Report volumes with `current_step().add(rows_in=..., rows_out=..., files_total=...)`; log with `log_event()`
   and a stable `event` name (`file_loaded`, `schema_drift_*`, `step_finished`…). `add()` sums counters and numeric
   metrics (`bytes_downloaded`), `set()` overwrites, `label()` keeps every distinct value (a step over several

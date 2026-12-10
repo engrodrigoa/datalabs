@@ -114,3 +114,43 @@ def test_container_paths_are_overridable_for_ci():
     from pipelines.observability import dag_helpers
 
     assert dag_helpers.DBT_PROJECT_DIR == f"{os.getenv('DATALABS_PIPELINES_DIR', '/opt/airflow/pipelines')}/dbt_projects"
+
+
+# what a script uses, read from its own imports (direct only: a thin wrapper may declare more than it shows)
+_USES = {
+    "pg": ("pipelines.commons.dw_client", "import psycopg2"),
+    "s3": ("pipelines.commons.s3_client", "lake_from_env"),
+}
+
+
+def _declared_requires(cmd: str) -> set:
+    import shlex
+
+    argv = shlex.split(cmd)
+    argv = argv[:argv.index("--")] if "--" in argv else argv
+    return set(argv[argv.index("--requires") + 1].split(",")) if "--requires" in argv else set()
+
+
+def test_every_runner_task_declares_the_services_its_script_uses(dagbag_and_warnings):
+    """A step that talks to Postgres or the object store gets the runner's preflight (exit 75 + cause, ADR 0001):
+    the DAG must declare it (`observed_script(..., requires=...)`). Checked here so a new step cannot forget it."""
+    import shlex
+
+    bag, _ = dagbag_and_warnings
+    pipelines_dir = Path(__file__).resolve().parents[1] / "pipelines"
+    checked, missing = 0, []
+    for dag in bag.dags.values():
+        for task in dag.tasks:
+            cmd = getattr(task, "bash_command", "") or ""
+            if "pipelines.observability.run" not in cmd or "--module" in cmd:
+                continue
+            target = shlex.split(cmd)[5]
+            script = pipelines_dir / target.split("/pipelines/", 1)[1]
+            source = script.read_text(encoding="utf-8")
+            needed = {svc for svc, marks in _USES.items() if any(m in source for m in marks)}
+            checked += 1
+            if not needed <= _declared_requires(cmd):
+                missing.append(f"{dag.dag_id}.{task.task_id}: uses {sorted(needed)}, declares "
+                               f"{sorted(_declared_requires(cmd))}")
+    assert checked >= 20, checked
+    assert not missing, missing

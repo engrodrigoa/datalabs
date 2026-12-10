@@ -213,8 +213,7 @@ def main(argv=None) -> int:
                     help=f"accept more than {MAX_DELETE_PCT}% of the served rows leaving at once")
     args = ap.parse_args(argv)
     try:
-        from pipelines.commons.dw_client import get_pg_connection, test_pg_connection
-        test_pg_connection()
+        from pipelines.commons.dw_client import get_pg_connection
         return run(lake_from_env(args.lake), get_pg_connection, allow_mass_delete=args.allow_mass_delete)
     except LoadError as exc:
         log_event(logger, exc.event, str(exc), level=40, **exc.fields)

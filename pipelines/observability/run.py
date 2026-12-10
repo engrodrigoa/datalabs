@@ -4,6 +4,8 @@ Observability runner: executes any pipeline script and records it as a step run.
     python -m pipelines.observability.run <pipeline> <script.py> [--step NAME] [-- script args...]
 
 What it adds, with zero changes to the script:
+  * dependency preflight (`--requires pg,s3`): a service that is down fails the step BEFORE the script runs, in
+    one `dependency_unavailable` event with the cause, exit code 75 (pipelines/commons/dependencies.py)
   * audit.pipeline_step_runs row (running -> success/skipped/failed, duration, exit code, error)
   * structured `step_started` / `step_finished` events (Loki)
   * alert on partial loads (Telegram / Slack / Discord / generic webhook, if configured);
@@ -15,14 +17,20 @@ Scripts can enrich the run with volumes via `current_step().add(rows_out=...)`.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import runpy
 import signal
 import sys
 import traceback
 
+from pipelines.commons.dependencies import (EXIT_DEPENDENCY_UNAVAILABLE, DependencyUnavailable, check_all,
+                                            parse_requires)
+from pipelines.commons.logger import get_logger, log_event
 from pipelines.observability.alerting import send_alert
 from pipelines.observability.tracker import StepRun, _set_current
+
+logger = get_logger("observability.runner")
 
 
 class _Terminated(BaseException):
@@ -31,6 +39,24 @@ class _Terminated(BaseException):
 
 def _on_sigterm(signum, _frame):
     raise _Terminated(signum)
+
+
+def runner_command(pipeline: str, target: str, *, module: bool = False, requires=(), args: str = "") -> str:
+    """The command line that runs `target` through this runner (what the DAG tasks execute).
+
+    `requires`: services checked before the script runs (pg, s3); a missing one fails the step with exit code 75
+    and its cause. Built here, next to the parser that reads it, so the two cannot drift (tests/test_runner.py).
+    """
+    if isinstance(requires, str):
+        requires = (requires,)
+    cmd = f"python -u -m pipelines.observability.run {pipeline} {target}"
+    if module:
+        cmd += " --module"
+    if requires:
+        cmd += f" --requires {','.join(requires)}"
+    if args:
+        cmd += f" -- {args}"
+    return cmd
 
 
 def _exit_code(exc: SystemExit) -> int:
@@ -55,13 +81,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("script", help="path to the python script (or module with -m semantics if --module)")
     parser.add_argument("--step", help="step name (default: Airflow task_id or script file name)")
     parser.add_argument("--module", action="store_true", help="treat `script` as a python module path")
+    parser.add_argument("--requires", default="", metavar="pg,s3",
+                        help="services checked before the script runs (pipelines/commons/dependencies.py)")
     args = parser.parse_args(argv)
+    try:
+        requires = parse_requires(args.requires)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     default_name = args.script.rsplit(".", 1)[-1] if args.module else os.path.splitext(os.path.basename(args.script))[0]
     step_name = args.step or os.getenv("AIRFLOW_CTX_TASK_ID") or default_name
     step = StepRun(pipeline=args.pipeline, step=step_name, script=args.script)
     _set_current(step)
     step.start()
+
+    if requires:
+        try:
+            step.set(requires=list(requires), preflight_ms=check_all(requires))
+        except DependencyUnavailable as exc:
+            # the root cause in one event, before the script can fail somewhere inside with a stack trace
+            log_event(logger, "dependency_unavailable", f"{exc.dependency} unavailable: {exc.cause}",
+                      level=logging.ERROR, dependency=exc.dependency, error_type=exc.error_type,
+                      pipeline=args.pipeline, step=step_name)
+            step.finish(exit_code=EXIT_DEPENDENCY_UNAVAILABLE, error=f"dependency_unavailable: {exc}")
+            return EXIT_DEPENDENCY_UNAVAILABLE
 
     exit_code, error = 0, None
     sys.argv = [args.script, *script_args]
