@@ -1,5 +1,8 @@
 # Data health checks (run by dag_observability_health and at the end of each pipeline DAG).
-# Types: freshness | threshold | reconciliation  -- see pipelines/observability/checks.py
+# Types: freshness | threshold | reconciliation | volume_anomaly  -- see pipelines/observability/checks.py
+# volume_anomaly: rows_out of a step's last successful run vs the median of its earlier runs
+#   (obs.v_step_volume_baseline); `skipped` until `min_history` runs exist. Full-snapshot steps only:
+#   an incremental step (lc04, rtc04) loads what changed, so its volume is not supposed to be stable.
 # severity: error -> status "fail" (task goes red + alert) | warn -> status "warn" (alert only)
 # timeout_s: per-check statement_timeout (default OBS_CHECK_TIMEOUT_S=120); a timeout ends as status "error"
 # cost: heavy -> skipped by the periodic health DAG (--skip-heavy), runs only after its own pipeline
@@ -92,6 +95,15 @@ checks:
       WHERE p.id_posto_sk IS NULL
     max: 0
 
+  - name: anp_landing_semanal_volume_vs_history
+    pipeline: anp
+    dataset: bronze.anp_landing_semanal
+    type: volume_anomaly
+    step: landing_semanal       # one weekly file per run (exit 99 when there is none: those runs are not counted)
+    severity: warn              # new gate: warn until its band is confirmed on real weeks
+    # anp_latest_load_volume catches an absolute floor (10k rows); this catches a file half the usual size
+    max_deviation_pct: 50
+
   # ------------------------------------------------------------------ RFB (CNPJ open data)
   - name: rfb_reference_freshness
     pipeline: rfb
@@ -143,7 +155,40 @@ checks:
     right_label: gold_rows
     compare_query: SELECT COUNT(*) FROM gold.ft_receita_federal
     tolerance_pct: 1
-    
+
+  # landing deletes and reloads the month's partition: rows_out is the whole snapshot on every run.
+  # dev_mode caps the big entities at 500k rows, so switching dev_mode <-> full trips these on purpose.
+  - name: rfb_landing_estabelecimentos_volume_vs_history
+    pipeline: rfb
+    dataset: landing_rfb.estabelecimentos
+    type: volume_anomaly
+    step: landing_estabelecimentos
+    severity: warn
+    max_deviation_pct: 20       # a monthly full snapshot grows ~1%/month; a 20% swing is a truncated file or a cut
+
+  - name: rfb_landing_empresas_volume_vs_history
+    pipeline: rfb
+    dataset: landing_rfb.empresas
+    type: volume_anomaly
+    step: landing_empresas
+    severity: warn
+    max_deviation_pct: 20       # a monthly full snapshot grows ~1%/month; a 20% swing is a truncated file or a cut
+
+  - name: rfb_landing_socios_volume_vs_history
+    pipeline: rfb
+    dataset: landing_rfb.socios
+    type: volume_anomaly
+    step: landing_socios
+    severity: warn
+    max_deviation_pct: 20       # a monthly full snapshot grows ~1%/month; a 20% swing is a truncated file or a cut
+
+  - name: rfb_landing_simples_volume_vs_history
+    pipeline: rfb
+    dataset: landing_rfb.simples
+    type: volume_anomaly
+    step: landing_simples
+    severity: warn
+    max_deviation_pct: 20       # a monthly full snapshot grows ~1%/month; a 20% swing is a truncated file or a cut
 
   # ------------------------------------------------------------------ LC 214/2025 (legislation RAG, ADR 0010)
   # The law lives in Parquet until lc04 loads it: these checks read the step audit, which every run writes.
@@ -402,6 +447,16 @@ checks:
       FROM gold.ft_nfe_item_aderencia_rtc
       WHERE dt_emissao >= (SELECT MAX(dt_emissao) - 30 FROM gold.ft_nfe_item_aderencia_rtc)
     max: 1.0
+
+  - name: rtc_reference_volume_vs_history
+    pipeline: rtc
+    dataset: ref_rtc
+    type: volume_anomaly
+    step: load_reference        # copies the whole release; exit 99 when the version in use did not change
+    severity: warn
+    # releases add classifications; a release with 30% fewer rows than usual is a broken replay or a cut source
+    max_deviation_pct: 30
+    min_history: 3              # releases are rare: a handful a year
 
   # ------------------------------------------------------------------ NF-e x LC 214 bridge (ADR 0021)
   # The legal reference of each official cClassTrib resolved into LC 214 provisions (rtc03_lc214). It needs the law

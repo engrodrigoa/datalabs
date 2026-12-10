@@ -68,7 +68,10 @@ SELECT DISTINCT ON (check_name) *
 FROM audit.data_quality_checks
 ORDER BY check_name, checked_at DESC;
 
--- Volume baseline: last run vs. median of the previous 10 successful runs of the same step
+-- Volume baseline: last run vs. median of the previous 10 successful runs of the same step.
+-- Skipped runs (exit 99, nothing new) are not in it: only `success` rows count. history_runs = how many runs the
+-- median rests on (checks of type volume_anomaly need a minimum before judging). New columns go at the END
+-- (CREATE OR REPLACE VIEW cannot reorder or drop columns).
 CREATE OR REPLACE VIEW obs.v_step_volume_baseline AS
 WITH ranked AS (
     SELECT pipeline, step, started_at, rows_out,
@@ -79,10 +82,12 @@ WITH ranked AS (
 SELECT l.pipeline, l.step, l.started_at AS last_run_at, l.rows_out AS last_rows_out,
        b.median_rows_out,
        CASE WHEN b.median_rows_out > 0
-            THEN round(((l.rows_out - b.median_rows_out) / b.median_rows_out * 100)::numeric, 1) END AS deviation_pct
+            THEN round(((l.rows_out - b.median_rows_out) / b.median_rows_out * 100)::numeric, 1) END AS deviation_pct,
+       b.history_runs
 FROM ranked l
 LEFT JOIN LATERAL (
-    SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r.rows_out)::double precision AS median_rows_out
+    SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r.rows_out)::double precision AS median_rows_out,
+           count(*)::int                                                              AS history_runs
     FROM ranked r
     WHERE r.pipeline = l.pipeline AND r.step = l.step AND r.rn BETWEEN 2 AND 11
 ) b ON true

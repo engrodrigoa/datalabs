@@ -237,9 +237,10 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 
 **Data quality**
 - Cross-layer and time-based rules go in `pipelines/observability/checks.yml` (types: freshness, threshold,
-  reconciliation); model contracts go in dbt tests. Guardrails per check: `timeout_s`, `cost: heavy`
-  (full scans: run after their pipeline, not every 6 h), `suspended: "<reason>"` (temporary, shows in Grafana).
-  Current state: 37 checks, 0 suspended. Suspending a check needs a reason and a follow-up.
+  reconciliation, volume_anomaly — the last one for full-snapshot steps only); model contracts go in dbt tests.
+  Guardrails per check: `timeout_s`, `cost: heavy` (full scans: run after their pipeline, not every 6 h),
+  `suspended: "<reason>"` (temporary, shows in Grafana).
+  Current state: 43 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
 
 **Database / Grafana**
 - DDL lives in `infra/postgres/init/sql/*.sql`, idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`); applied on an empty

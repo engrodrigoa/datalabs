@@ -135,7 +135,7 @@ flowchart LR
 | **Logs**: one readable line + a JSON tail per event, with `dag_id/run_id/task_id` | Loki | *what happened, exactly?* |
 | **Metrics**: Airflow StatsD | Prometheus | *is the platform healthy?* |
 | **Step facts**: every script runs through one wrapper that records status, duration, rows and files | `audit.pipeline_step_runs` | *how much moved, and is it normal?* (baseline = median of the last 10 runs) |
-| **Data health**: dbt tests + Elementary at build time, 37 checks on a schedule | `elementary.*`, `audit.data_quality_checks` | *is the data fresh, complete and consistent between layers?* |
+| **Data health**: dbt tests + Elementary at build time, 43 checks on a schedule | `elementary.*`, `audit.data_quality_checks` | *is the data fresh, complete and consistent between layers?* |
 
 * **Zero-touch instrumentation:** scripts do not change to be observed; exit codes keep their meaning (`0` success,
   `99` skipped: no new data, anything else failed).
