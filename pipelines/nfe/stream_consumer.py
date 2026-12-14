@@ -175,6 +175,25 @@ def heartbeat(conn, consumer_id: str, group: str, topic: str, status: str, lag: 
     conn.commit()
 
 
+def retire_predecessors(conn, consumer_id: str, group: str, topic: str) -> int:
+    """Mark the other, dead instances of this group as 'substituido' and return how many.
+
+    A recreated container has a new hostname, so a new consumer id; the old row stays behind, and a process that
+    crashed never wrote its own end. Only dead ones are retired: anything not 'consumindo', or 'consumindo' without
+    a heartbeat for the same 2 minutes the health view uses. A live sibling (two consumers sharing the partitions)
+    keeps beating and is left alone."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """UPDATE ctrl.nfe_stream_consumer
+                  SET status = 'substituido', mensagem = %s
+                WHERE grupo = %s AND topico = %s AND consumer <> %s AND status <> 'substituido'
+                  AND (status <> 'consumindo' OR heartbeat_em < now() - interval '2 minutes')""",
+            (f"substituído por {consumer_id}", group, topic, consumer_id))
+        retired = cur.rowcount
+    conn.commit()
+    return retired
+
+
 # --------------------------------------------------------------------------- Kafka side
 def current_lag(consumer, topic: str) -> int | None:
     """Messages left in the topic for this consumer's partitions (None before it has any assigned)."""
@@ -232,8 +251,9 @@ def run(consumer, producer, conn, *, topic: str = NFE_TOPIC, dlq_topic: str = NF
     idle_since, last_beat, lag = clock(), 0.0, None
     totals = {"mensagens": 0, "carregadas": 0, "dlq": 0}
     heartbeat(conn, consumer_id, group, topic, "consumindo", None, started_at)
+    retired = retire_predecessors(conn, consumer_id, group, topic)
     log_event(logger, "nfe_stream_started", f"{consumer_id} consuming {topic} (DLQ {dlq_topic})",
-              consumer=consumer_id, topic=topic, batch_max=batch_max, wait_s=wait_s)
+              consumer=consumer_id, topic=topic, batch_max=batch_max, wait_s=wait_s, substituidos=retired)
 
     while not stop():
         msgs = consumer.consume(num_messages=batch_max, timeout=wait_s)

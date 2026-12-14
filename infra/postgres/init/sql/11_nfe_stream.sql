@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS ctrl.nfe_stream_batch (
 CREATE INDEX IF NOT EXISTS ix_nfe_stream_batch_tempo ON ctrl.nfe_stream_batch (registrado_em);
 
 -- One row per consumer: the heartbeat (updated on every poll, idle or not, at most every few seconds).
+-- The id is <group>@<hostname>, and a recreated container has a new hostname: the old row is left behind. A crash
+-- cannot record its own death, so the successor does it on start: 'substituido' (pipelines/nfe/stream_consumer.py,
+-- retire_predecessors). Without that, a dead instance stays 'consumindo' forever and alarms forever.
 CREATE TABLE IF NOT EXISTS ctrl.nfe_stream_consumer (
     consumer        text        PRIMARY KEY,
     grupo           text        NOT NULL,
@@ -34,9 +37,13 @@ CREATE TABLE IF NOT EXISTS ctrl.nfe_stream_consumer (
     iniciado_em     timestamptz NOT NULL,
     heartbeat_em    timestamptz NOT NULL,
     lag             bigint,
-    status          text        NOT NULL CHECK (status IN ('consumindo', 'parado', 'falhou')),
+    status          text        NOT NULL,
     mensagem        text
 );
+-- named, and re-created on every apply, so a volume created before 'substituido' existed gets the new list
+ALTER TABLE ctrl.nfe_stream_consumer DROP CONSTRAINT IF EXISTS nfe_stream_consumer_status_check;
+ALTER TABLE ctrl.nfe_stream_consumer ADD CONSTRAINT nfe_stream_consumer_status_check
+    CHECK (status IN ('consumindo', 'parado', 'falhou', 'substituido'));
 
 -- ----------------------------------------------------------------------------
 -- Observability (Grafana reads obs.*)
@@ -49,7 +56,8 @@ SELECT b.batch_id, b.consumer, b.lote_id, b.mensagens, b.carregadas, b.reentregu
 FROM ctrl.nfe_stream_batch b
 LEFT JOIN ctrl.nfe_lote l ON l.lote_id = b.lote_id;
 
--- saude: 'parado' with lag > 0 is work left behind; no heartbeat for 2 minutes while 'consumindo' is a dead process
+-- saude: 'parado' with lag > 0 is work left behind; no heartbeat for 2 minutes while 'consumindo' is a dead process;
+-- 'substituido' is a dead instance whose group a newer one took over (history, not a problem)
 CREATE OR REPLACE VIEW obs.v_nfe_stream_consumer AS
 SELECT c.*,
        extract(epoch FROM now() - c.heartbeat_em) AS seg_sem_heartbeat,
