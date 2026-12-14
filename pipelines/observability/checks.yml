@@ -247,7 +247,8 @@ checks:
     type: threshold
     severity: warn
     # failed (the container restarts it), no heartbeat for 2 min while `consumindo` (a dead process), or stopped with
-    # messages still in the topic (work left behind). A clean stop with lag 0 is fine.
+    # messages still in the topic (work left behind). A clean stop with lag 0 is fine, and so is `substituido`: a dead
+    # instance a newer one of the same group took over (a recreated container has a new hostname, so a new id).
     query: >
       SELECT COUNT(*) FROM obs.v_nfe_stream_consumer WHERE saude IN ('falhou', 'sem_heartbeat', 'parado_com_lag')
     max: 0

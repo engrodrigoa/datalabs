@@ -219,6 +219,34 @@ def test_a_crash_before_the_offset_commit_is_a_redelivery_not_a_duplicate(db, no
 
 
 @needs_db
+def test_a_new_instance_retires_the_dead_ones_and_spares_a_live_sibling(db, notas):
+    """A recreated container gets a new hostname, so a new consumer id. The old instance crashed without writing its
+    end and kept `consumindo` with a days-old heartbeat: the health check counted it as dead forever."""
+    conn, topic = db
+    with conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO ctrl.nfe_stream_consumer (consumer, grupo, topico, iniciado_em, heartbeat_em, lag, status)
+               VALUES (%s, %s, %s, now() - %s::interval, now() - %s::interval, %s, %s)""",
+            [(f"{topic}@crashed", topic, topic, "3 days", "3 days", 0, "consumindo"),     # died silently
+             (f"{topic}@failed", topic, topic, "1 day", "1 day", 4, "falhou"),            # died and said so
+             (f"{topic}@sibling", topic, topic, "1 hour", "5 seconds", 0, "consumindo"),  # alive, same group
+             (f"{topic}@other", f"{topic}.other", topic, "3 days", "3 days", 0, "consumindo")])  # other group
+    conn.commit()
+
+    assert sc.run(FakeConsumer(_messages(topic, notas)), FakeProducer(), conn, topic=topic,
+                  dlq_topic=f"{topic}.dlq", group=topic, wait_s=0, until_idle_s=0) == 0
+    with conn.cursor() as cur:
+        cur.execute("SELECT split_part(consumer, '@', 2), saude FROM obs.v_nfe_stream_consumer WHERE consumer LIKE %s",
+                    (f"{topic}@%",))
+        saude = dict(cur.fetchall())
+    assert saude.pop("crashed") == "substituido"
+    assert saude.pop("failed") == "substituido"
+    assert saude.pop("sibling") == "consumindo"    # a live sibling is never retired
+    assert saude.pop("other") == "sem_heartbeat"   # another group is not this instance's business
+    assert list(saude.values()) == ["parado"]      # this run, drained and stopped cleanly
+
+
+@needs_db
 def test_the_database_refuses_a_batch_whose_outcomes_do_not_add_up(db):
     import psycopg2
 

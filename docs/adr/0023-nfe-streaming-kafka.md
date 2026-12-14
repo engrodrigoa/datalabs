@@ -62,7 +62,10 @@ Constraints that shaped the decision:
   behind the topic, the gold at most one `dag_nfe` run (10 min).
 * **Observability:** `ctrl.nfe_stream_batch` (counts, lag after the batch, produce → bronze latency p50/max from the
   messages' own timestamps, offsets) and a heartbeat per consumer (`ctrl.nfe_stream_consumer`); views
-  `obs.v_nfe_stream_batch` / `obs.v_nfe_stream_consumer` (`saude`: falhou, sem_heartbeat, parado_com_lag);
+  `obs.v_nfe_stream_batch` / `obs.v_nfe_stream_consumer` (`saude`: falhou, sem_heartbeat, parado_com_lag). The
+  consumer id is `<group>@<hostname>`, so a recreated container is a new row; on start, a consumer marks the dead
+  instances of its group `substituido` (a crash cannot record its own end; without this the dead row alarmed
+  forever, as the first run in the lab showed). A live sibling, still beating, is left alone;
   checks `nfe_stream_consumer_unhealthy`, `nfe_stream_landed_vs_bronze` (error, tolerance 0),
   `nfe_stream_dlq_pct_last_7d`, `nfe_stream_latency_p95_last_24h`; a *Streaming* row on the NF-e board.
 
