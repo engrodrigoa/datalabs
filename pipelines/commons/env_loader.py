@@ -84,6 +84,17 @@ def rfb_reference() -> str:
 
 
 ##################################
+### KAFKA (NF-e streaming, ADR 0023)
+##################################
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS") or ("kafka:19092" if IS_DOCKER else "localhost:9092")
+NFE_TOPIC = os.getenv("NFE_TOPIC", "nfe.documento")
+NFE_DLQ_TOPIC = os.getenv("NFE_DLQ_TOPIC", "nfe.documento.dlq")
+NFE_STREAM_GROUP = os.getenv("NFE_STREAM_GROUP", "datalabs-nfe-bronze")
+NFE_STREAM_BATCH_MAX = int(os.getenv("NFE_STREAM_BATCH_MAX", "500"))
+NFE_STREAM_BATCH_WAIT_S = float(os.getenv("NFE_STREAM_BATCH_WAIT_S", "5"))
+
+
+##################################
 ### PARAMS CALL
 ##################################
 def validate_env(required: dict):

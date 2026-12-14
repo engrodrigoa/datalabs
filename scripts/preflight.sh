@@ -37,7 +37,8 @@ compose_cfg() { docker compose "$@"; }
 check_images() {
   echo "Pinned images (do they still exist in their registries?)"
   local imgs missing=0
-  imgs=$(compose_cfg --profile ai config --images 2>/dev/null | grep -v '^datalabs/' | sort -u)
+  # every profile: an optional layer's image (ollama, kafka) can be deleted upstream like any other
+  imgs=$(compose_cfg --profile ai --profile streaming config --images 2>/dev/null | grep -v '^datalabs/' | sort -u)
   if [ -z "$imgs" ]; then fail "could not render docker-compose.yml" "run: docker compose config"; return; fi
   local out
   for img in $imgs; do

@@ -26,6 +26,19 @@ step.add(rows_out=written)          # -> audit.pipeline_step_runs + step_finishe
 
 Exit codes keep their Airflow meaning: `0` success, `99` skipped (*no new data*), anything else failed.
 
+Each task declares the services its script needs, and the runner checks them **before** the script runs:
+
+```python
+observed_script("landing_estabelecimentos", "rfb", "rfb/rfb07_dw_landing_estabelecimentos.py", requires=("s3", "pg"))
+# -> python -u -m pipelines.observability.run rfb .../rfb07_....py --requires s3,pg
+```
+
+A service that is down fails the step with exit code `75` (EX_TEMPFAIL: the retry is the right reaction) and ONE
+`dependency_unavailable` event with the cause (`pg: cannot connect to postgres:5432/datalab: connection refused`),
+instead of a stack trace somewhere inside the script. The latency of each check goes to the step's
+`metrics.preflight_ms`. Only the base stack is a preflight (`pg`, `s3`: `pipelines/commons/dependencies.py`); the
+optional LLM layer is not, because lc06 / rtc04 skip (99) on purpose when Ollama is not up.
+
 ## Data health checks (`pipelines/observability/checks.yml`)
 
 ```yaml
@@ -42,7 +55,7 @@ Exit codes keep their Airflow meaning: `0` success, `99` skipped (*no new data*)
   error_after_hours: 408
 ```
 
-37 checks run at the end of every pipeline **and** every 6 hours in `dag_observability_health`, so a source that
+51 checks run at the end of every pipeline **and** every 6 hours in `dag_observability_health`, so a source that
 silently stops publishing is detected even when no DAG runs. Each check carries guardrails: `timeout_s` (a slow query
 ends as `error`, never hangs the DAG), `cost: heavy` (full scans run after their own pipeline, not in the 6-hourly
 sweep) and `suspended: "<reason>"` (recorded as `skipped` with the reason, visible in Grafana).

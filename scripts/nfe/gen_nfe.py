@@ -22,6 +22,12 @@ Anomalias (somente as plausíveis em nota autorizada / no transporte):
                   redução divergente (insumo agro elegível, 200038, com pRedAliq 30 em vez dos 60% oficiais)
   --dup-rate      reenvio: o mesmo XML chega de novo com outro nome de arquivo
   --corrupt-rate  arquivo truncado no transporte (XML malformado -> rejeitado na ingestão)
+  --envelope-invalido-rate   (só --sink kafka) mensagem extra sem chave: violação de contrato -> DLQ na borda
+
+Destino (--sink):
+  arquivo   padrão: XMLs na inbox; o dag_nfe reserva a pasta e o Postgres lê (pg_read_file)
+  kafka     cada nota é uma mensagem no tópico NFE_TOPIC (key = chave de acesso, header schema_version=1);
+            o nfe-stream-consumer leva para a mesma bronze (ADR 0023). Reenvio = mesma mensagem produzida de novo.
 
 Dados 100% fictícios. Somente códigos públicos (IBGE, NCM, CFOP, CST) são reais.
 
@@ -29,6 +35,8 @@ Uso rápido (atalho):
   python scripts/nfe/gen_nfe.py 100                  # 100 notas na inbox do lab (descoberta automática)
   python scripts/nfe/gen_nfe.py 100 --sujo           # + anomalias padrão (defeitos, reenvios, truncados)
   python scripts/nfe/gen_nfe.py 100 --sujo --agora   # + dispara o dag_nfe imediatamente
+
+  python scripts/nfe/gen_nfe.py 200 --sujo --sink kafka    # 200 notas no tópico (profile streaming)
 
 Exemplos completos:
   python scripts/nfe/gen_nfe.py --inbox datasource/nfe/inbox --n 500
@@ -46,6 +54,7 @@ import random
 import shutil
 import string
 import subprocess
+import sys
 import time
 import zlib
 from dataclasses import dataclass, field, replace
@@ -606,6 +615,67 @@ def escrever_atomico(destino: Path, conteudo: str) -> None:
     os.replace(tmp, destino)
 
 
+# ------------------------------------------------------------------------------ destinos (--sink)
+class SinkArquivo:
+    """Pasta de chegada: um arquivo por nota, escrito de forma atômica."""
+
+    def __init__(self, inbox: Path):
+        self.inbox, self.destino = inbox, str(inbox)
+        inbox.mkdir(parents=True, exist_ok=True)
+
+    def enviar(self, nome: str, chave: str, xml: str) -> None:
+        escrever_atomico(self.inbox / nome, xml)
+
+    def envelope_invalido(self, nome: str, xml: str) -> None:
+        raise SystemExit("--envelope-invalido-rate só existe com --sink kafka (arquivo não tem envelope)")
+
+    def fechar(self) -> None:
+        pass
+
+
+class SinkKafka:
+    """Uma mensagem por nota: key = chave de acesso (todas as versões de uma nota na mesma partição),
+    value = o XML, header schema_version = contrato do envelope que o consumer valida (ADR 0023)."""
+
+    def __init__(self, bootstrap: str | None, topico: str | None):
+        try:
+            from pipelines.commons import kafka_client
+        except ModuleNotFoundError:            # rodando como script fora do container: a raiz do repo no path
+            sys.path.insert(0, str(REPO))
+            from pipelines.commons import kafka_client
+        from confluent_kafka import Producer
+
+        from pipelines.commons.env_loader import NFE_TOPIC
+
+        self.topico = topico or NFE_TOPIC
+        self.destino = f"kafka {self.topico}"
+        kafka_client.ensure_topics(bootstrap)
+        self.producer = Producer(kafka_client.producer_config(bootstrap))
+        self.erros, self.enviadas = [], 0
+
+    def _entregue(self, err, _msg):
+        if err is not None:
+            self.erros.append(str(err))
+
+    def _produzir(self, key: bytes | None, nome: str, xml: str) -> None:
+        self.producer.produce(self.topico, key=key, value=xml.encode("utf-8"), on_delivery=self._entregue,
+                              headers=[("schema_version", b"1"), ("arquivo_origem", nome.encode()),
+                                       ("gerador", b"gen_nfe")])
+        self.producer.poll(0)                  # dispara os callbacks de entrega sem bloquear
+        self.enviadas += 1
+
+    def enviar(self, nome: str, chave: str, xml: str) -> None:
+        self._produzir(chave.encode(), nome, xml)
+
+    def envelope_invalido(self, nome: str, xml: str) -> None:
+        self._produzir(None, nome, xml)        # remetente mal configurado: sem chave -> DLQ na borda
+
+    def fechar(self) -> None:
+        faltam = self.producer.flush(60)
+        if faltam or self.erros:
+            raise SystemExit(f"kafka: {faltam} mensagem(ns) sem confirmação, erros {self.erros[:3]}")
+
+
 # ------------------------------------------------------------------------------ atalhos
 REPO = Path(__file__).resolve().parents[2]
 INBOX_CONTAINER = Path("/mnt/datasource/nfe/inbox")
@@ -659,6 +729,12 @@ def main():
     ap.add_argument("--sem-protocolo", action="store_true", help="raiz <NFe> em vez de <nfeProc>")
     ap.add_argument("--xsd", type=Path, help="nfe_v4.00.xsd: valida cada NF-e gerada (requer lxml)")
     ap.add_argument("--manifesto", type=Path, help="CSV com as anomalias injetadas (gabarito)")
+    ap.add_argument("--sink", choices=["arquivo", "kafka"], default="arquivo",
+                    help="destino: pasta de chegada (padrão) ou tópico Kafka (ADR 0023)")
+    ap.add_argument("--bootstrap", help="Kafka bootstrap (padrão: KAFKA_BOOTSTRAP_SERVERS do env_loader)")
+    ap.add_argument("--topico", help="tópico Kafka (padrão: NFE_TOPIC, nfe.documento)")
+    ap.add_argument("--envelope-invalido-rate", type=float, default=0.0,
+                    help="só --sink kafka: fração de mensagens extras sem chave (violação de contrato -> DLQ)")
     a = ap.parse_args()
     if a.quantidade is not None:
         a.n = a.quantidade
@@ -667,8 +743,10 @@ def main():
         if getattr(a, k) is None:
             setattr(a, k, v if a.sujo else 0.0)
 
-    a.inbox.mkdir(parents=True, exist_ok=True)
+    sink = SinkKafka(a.bootstrap, a.topico) if a.sink == "kafka" else SinkArquivo(a.inbox)
     rng = random.Random(a.seed)
+    # sorteio separado: ligar o envelope inválido não muda as notas geradas com a mesma --seed
+    rng_envelope = random.Random(None if a.seed is None else a.seed + 1)
     cad = Cadastro(a.seed_cadastro, a.emitentes, n_dest_pj=a.emitentes * 3, n_dest_pf=a.emitentes * 5,
                    pct_alfa=a.pct_cnpj_alfa, pct_mudanca=a.pct_mudanca_cadastral)
     schema = None
@@ -684,7 +762,7 @@ def main():
         ini = datetime.combine(a.data_ini, datetime.min.time()) if a.data_ini else agora - timedelta(days=1)
         fim = datetime.combine(a.data_fim, datetime.max.time().replace(microsecond=0)) if a.data_fim else agora
         janela = max(1, int((fim - ini).total_seconds()))
-        cont = {"ok": 0, "defeito": 0, "dup": 0, "corrompido": 0}
+        cont = {"ok": 0, "defeito": 0, "dup": 0, "corrompido": 0, "envelope_invalido": 0}
         for _ in range(a.n):
             dt = ini + timedelta(seconds=rng.randint(0, janela))
             defeito = rng.choice(["tot_cbs_divergente", "vbc_ibscbs_divergente", "cclasstrib_incoerente",
@@ -702,20 +780,29 @@ def main():
                 xml = xml[: rng.randint(200, len(xml) // 2)]           # truncado no transporte
                 manifesto.append((lote, arquivo.name, chave, "xml_corrompido"))
                 cont["corrompido"] += 1
-            escrever_atomico(arquivo, xml)
+            sink.enviar(arquivo.name, chave, xml)
             if defeito:
                 manifesto.append((lote, arquivo.name, chave, defeito))
                 cont["defeito"] += 1
             if rng.random() < a.dup_rate:                               # reenvio do mesmo documento
                 dup = a.inbox / f"{chave}-{sufixo}-reenvio{rng.randint(1, 9)}.xml"
-                escrever_atomico(dup, xml)
+                sink.enviar(dup.name, chave, xml)
                 manifesto.append((lote, dup.name, chave, "duplicada"))
                 cont["dup"] += 1
+            if a.envelope_invalido_rate and rng_envelope.random() < a.envelope_invalido_rate:
+                sink.envelope_invalido(f"{chave}-{sufixo}-sem-chave.xml", xml)
+                manifesto.append((lote, f"{chave}-{sufixo}-sem-chave.xml", chave, "envelope_invalido"))
+                cont["envelope_invalido"] += 1
             cont["ok"] += 1
-        print(f"lote {lote}/{a.lotes}: {cont['ok']} notas -> {a.inbox} "
-              f"(defeitos={cont['defeito']} dup={cont['dup']} corrompidos={cont['corrompido']})", flush=True)
+        extra = f" envelope_invalido={cont['envelope_invalido']}" if a.sink == "kafka" else ""
+        print(f"lote {lote}/{a.lotes}: {cont['ok']} notas -> {sink.destino} "
+              f"(defeitos={cont['defeito']} dup={cont['dup']} corrompidos={cont['corrompido']}{extra})", flush=True)
         if lote < a.lotes and a.intervalo:
             time.sleep(a.intervalo)
+
+    sink.fechar()
+    if a.sink == "kafka":
+        print(f"kafka: {sink.enviadas} mensagens confirmadas pelo broker (acks=all)", flush=True)
 
     if a.manifesto and manifesto:
         novo = not a.manifesto.exists()

@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 AF := $(COMPOSE) exec -T airflow-scheduler
 
-.PHONY: help preflight doctor creds models models-export models-import elementary env up up-ai up-gpu down clean ps logs demo demo-offline health dbt-deps dbt-parse db-bootstrap dashboards sample-data test lint urls nfe-quickstart nfe-demo nfe-stream nfe-backfill rtc-ref rtc-backfill
+.PHONY: help preflight doctor creds models models-export models-import elementary env up up-ai up-gpu down clean ps logs demo demo-offline health dbt-deps dbt-parse db-bootstrap dashboards sample-data test lint urls nfe-quickstart nfe-demo nfe-stream nfe-backfill rtc-ref rtc-backfill up-streaming nfe-kafka nfe-kafka-stream
 
 help: ## list targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -59,16 +59,20 @@ up: env ## start core + observability stack
 up-ai: env ## + Ollama (CPU) and the AI image (sentence-transformers)
 	INSTALL_AI=true $(COMPOSE) --profile ai up -d --build
 
+up-streaming: env ## + Kafka (KRaft) and the NF-e stream consumer (ADR 0023; rebuilds the image: confluent-kafka)
+	$(COMPOSE) --profile streaming up -d --build
+	@echo "  consumer: docker compose logs -f nfe-stream-consumer   ·   produzir: make nfe-kafka"
+
 up-gpu: env ## + Ollama on an NVIDIA GPU
 	INSTALL_AI=true $(COMPOSE) -f docker-compose.yml -f docker-compose.gpu.yml --profile ai up -d --build
 
 down: ## stop everything (data is kept)
 	# --remove-orphans: containers of services no longer in the compose file, e.g. the Airflow 2 airflow_webserver,
 	# which otherwise keeps running and holds port 8080 against airflow-apiserver (ADR 0017)
-	$(COMPOSE) --profile ai --profile tools down --remove-orphans
+	$(COMPOSE) --profile ai --profile tools --profile streaming down --remove-orphans
 
 clean: ## stop and DELETE all local data (Docker volumes: Postgres, MinIO, models, Grafana...)
-	$(COMPOSE) --profile ai --profile tools down -v
+	$(COMPOSE) --profile ai --profile tools --profile streaming down -v
 	rm -rf datalake airflow/logs/dag_id=* airflow/logs/scheduler airflow/logs/dag_processor   # datalake/: pre-ADR-0008 bind mounts
 
 ps: ## container status / health
@@ -91,13 +95,13 @@ demo: ## run the ANP pipeline end to end (real data from gov.br/anp)
 
 DBT := cd /opt/airflow/pipelines/dbt_projects && /opt/airflow/dbt_venv/bin/dbt
 demo-offline: sample-data ## no internet: synthetic ANP files -> landing -> dbt -> health checks
-	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal
-	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal
+	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_03_anp_landing_semanal.py --step landing_semanal --requires pg
+	$(AF) python -m pipelines.observability.run anp /opt/airflow/pipelines/anp/anp_04_anp_landing_mensal.py --step landing_mensal --requires pg
 	$(AF) bash -c "$(DBT) run --select elementary --profiles-dir . && $(DBT) build --select tag:anp --profiles-dir ."
-	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp -- --pipeline anp --fail-on never
+	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_anp --requires pg -- --pipeline anp --fail-on never
 
 health: ## run all data health checks now
-	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_manual -- --pipeline all --fail-on never
+	$(AF) python -m pipelines.observability.run obs pipelines.observability.checks --module --step health_checks_manual --requires pg -- --pipeline all --fail-on never
 
 dbt-deps: ## install/refresh dbt packages (only when packages.yml changes; DAGs never run `dbt deps`)
 	docker compose exec -T airflow-scheduler /opt/airflow/dbt_venv/bin/dbt deps --project-dir /opt/airflow/pipelines/dbt_projects --profiles-dir /opt/airflow/pipelines/dbt_projects
@@ -152,6 +156,13 @@ nfe-stream: ## NF-e: chegada contínua (12 lotes de 200 notas, um a cada 5 min)
 nfe-backfill: ## NF-e: histórico jan-set/2026 (5000 notas) para popular o DW
 	$(AF) python /opt/airflow/scripts/nfe/gen_nfe.py --inbox /mnt/datasource/nfe/inbox --n 5000 \
 	  --data-ini 2026-01-01 --data-fim 2026-09-30 --defect-rate 0.02 --dup-rate 0.01 --corrupt-rate 0.005
+
+nfe-kafka: ## NF-e streaming: 500 notas no tópico (sujo + envelopes inválidos); o consumer leva à bronze em segundos
+	$(AF) python /opt/airflow/scripts/nfe/gen_nfe.py --sink kafka --n 500 --sujo --envelope-invalido-rate 0.005
+	@echo "  bronze: SELECT * FROM obs.v_nfe_stream_batch ORDER BY batch_id DESC LIMIT 5;"
+
+nfe-kafka-stream: ## NF-e streaming: chegada contínua no tópico (12 rajadas de 100 notas, uma a cada 20 s)
+	$(AF) python /opt/airflow/scripts/nfe/gen_nfe.py --sink kafka --n 100 --lotes 12 --intervalo 20 --sujo
 
 rtc-ref: ## RTC: busca a tabela oficial cClassTrib/NCM (Receita) e recalcula a aderência dos itens de NF-e
 	@echo "aguardando o Airflow registrar o dag_rtc_ref (DAG nova: até ~5 min, e nasce pausada)..."

@@ -53,8 +53,9 @@ with DAG(
     **OBS_DAG_CALLBACKS,
 ) as dag:
 
-    def step(task_id, script, timeout=HEAVY, **kw):
-        return observed_script(task_id, "rfb", f"rfb/{script}", env=RFB_ENV, execution_timeout=timeout, **kw)
+    def step(task_id, script, requires=(), timeout=HEAVY, **kw):
+        return observed_script(task_id, "rfb", f"rfb/{script}", env=RFB_ENV, requires=requires,
+                               execution_timeout=timeout, **kw)
 
     start = EmptyOperator(task_id="start")
     setup_infra = TriggerDagRunOperator(
@@ -63,18 +64,18 @@ with DAG(
     )
 
     download = step("download_files", "rfb01_download_files.py")
-    to_bronze = step("extract_to_bronze", "rfb02_s3_unzip_bronze.py")
+    to_bronze = step("extract_to_bronze", "rfb02_s3_unzip_bronze.py", requires="s3")
 
-    silver_dims = step("silver_dimensions", "rfb03_s3_silver_dimensions.py")
-    silver_estab = step("silver_estabelecimentos", "rfb04_s3_silver_estabelecimentos.py")
-    silver_empresas = step("silver_empresas", "rfb05_s3_silver_empresas.py")
-    silver_socios = step("silver_socios", "rfb06_s3_silver_socios.py")
+    silver_dims = step("silver_dimensions", "rfb03_s3_silver_dimensions.py", requires="s3")
+    silver_estab = step("silver_estabelecimentos", "rfb04_s3_silver_estabelecimentos.py", requires="s3")
+    silver_empresas = step("silver_empresas", "rfb05_s3_silver_empresas.py", requires="s3")
+    silver_socios = step("silver_socios", "rfb06_s3_silver_socios.py", requires="s3")
 
-    landing_estab = step("landing_estabelecimentos", "rfb07_dw_landing_estabelecimentos.py")
-    landing_empresas = step("landing_empresas", "rfb08_dw_landing_empresas.py")
-    landing_socios = step("landing_socios", "rfb09_dw_landing_socios.py")
-    landing_simples = step("landing_simples", "rfb10_dw_landing_simples.py")
-    landing_dims = step("landing_dimensions", "rfb11_dw_landing_dimensions.py")
+    landing_estab = step("landing_estabelecimentos", "rfb07_dw_landing_estabelecimentos.py", requires=("s3", "pg"))
+    landing_empresas = step("landing_empresas", "rfb08_dw_landing_empresas.py", requires=("s3", "pg"))
+    landing_socios = step("landing_socios", "rfb09_dw_landing_socios.py", requires=("s3", "pg"))
+    landing_simples = step("landing_simples", "rfb10_dw_landing_simples.py", requires=("s3", "pg"))
+    landing_dims = step("landing_dimensions", "rfb11_dw_landing_dimensions.py", requires=("s3", "pg"))
 
     landed = EmptyOperator(task_id="landed", outlets=[LANDING_RFB])
     end = PythonOperator(task_id="end", python_callable=consolidate_dag_audit_logs, trigger_rule=TriggerRule.ALL_DONE)

@@ -84,10 +84,11 @@ import os
 import sys
 from datetime import datetime, timedelta
 
-from airflow.providers.standard.operators.python import ShortCircuitOperator  # type: ignore
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator  # type: ignore
 from airflow.sdk import DAG, Asset, Param, TriggerRule  # type: ignore
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from pipelines.commons.audit_logger import consolidate_dag_audit_logs
 from pipelines.observability.airflow_callbacks import OBS_DAG_CALLBACKS, OBS_DEFAULT_ARGS
 from pipelines.observability.dag_helpers import health_checks, observed_script
 
@@ -134,32 +135,38 @@ with DAG(
         python_callable=ai_runtime_available,
         ignore_downstream_trigger_rules=True,
     )
-    extract = observed_script("extract_source", "lc214", "rag/lc214/lc01_extract.py", args=PDF,
+    extract = observed_script("extract_source", "lc214", "rag/lc214/lc01_extract.py", args=PDF, requires="s3",
                               execution_timeout=timedelta(minutes=15))
-    parse = observed_script("parse_dispositivos", "lc214", "rag/lc214/lc02_parse.py", args=FORCE,
+    parse = observed_script("parse_dispositivos", "lc214", "rag/lc214/lc02_parse.py", args=FORCE, requires="s3",
                             trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=10))
     chunk = observed_script("build_chunks", "lc214", "rag/lc214/lc03_chunks.py", args=f"--tokens tokenizer {FORCE}",
+                            requires="s3",
                             trigger_rule=TriggerRule.NONE_FAILED, outlets=[SILVER_LC214],
                             execution_timeout=timedelta(minutes=20))
     # NONE_FAILED (not ALL_DONE): checks also run on a week with nothing new, but a failed step upstream
     # leaves this leaf upstream_failed, so the DAG run is red. With ALL_DONE a green leaf would hide it.
     data_health = health_checks("lc214", fail_on="never", trigger_rule=TriggerRule.NONE_FAILED)
-    golden = observed_script("golden_contract", "lc214", "rag/lc214/golden.py",
+    golden = observed_script("golden_contract", "lc214", "rag/lc214/golden.py", requires="s3",
                              trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=5))
     load = observed_script("load_postgres", "lc214", "rag/lc214/lc04_load.py", outlets=[SERVING_LC214],
+                           requires=("pg", "s3"),
                            trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=10))
     # first run: model load + 867 chunks on CPU (~13 chunks/s measured for the ANP store, ADR 0007): a few minutes
-    embed = observed_script("embed_chunks", "lc214", "rag/lc214/lc04_embed.py",
+    embed = observed_script("embed_chunks", "lc214", "rag/lc214/lc04_embed.py", requires=("pg", "s3"),
                             trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=20))
 
-    evaluate = observed_script("evaluate_retrieval", "lc214", "rag/lc214/lc05_eval.py",
+    evaluate = observed_script("evaluate_retrieval", "lc214", "rag/lc214/lc05_eval.py", requires=("pg", "s3"),
                                trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=15))
     # the dev subset (11 phrasings) with qwen2.5:3b: measured 39-40 min on 8 logical cores (p50 213 s, max 342 s per
     # phrasing); the full golden set (~3.5 h) is a manual run. Most weeks it exits 99 (--once: same fingerprint).
     generate = observed_script("generate_answers", "lc214", "rag/lc214/lc06_generate.py",
-                               args=f"--golden --dev --once --gate {FORCE}",
+                               args=f"--golden --dev --once --gate {FORCE}", requires=("pg", "s3"),
                                trigger_rule=TriggerRule.NONE_FAILED, execution_timeout=timedelta(minutes=90))
 
     check_ai_runtime >> extract >> parse >> chunk >> [load, embed, golden]
     [load, embed] >> data_health
-    [data_health, golden] >> evaluate >> generate
+    # ADR 0001 leaf: audit trail + the run fails if any task failed. Skipped with everything else when the AI
+    # gate short-circuits (ignore_downstream_trigger_rules), so a stack without the AI image writes no audit file.
+    end = PythonOperator(task_id="end", python_callable=consolidate_dag_audit_logs, trigger_rule=TriggerRule.ALL_DONE)
+
+    [data_health, golden] >> evaluate >> generate >> end

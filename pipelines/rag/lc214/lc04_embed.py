@@ -260,8 +260,7 @@ def main(argv=None) -> int:
                     help=f"accept the store losing more than {MAX_DELETE_PCT}% of its chunks net")
     args = ap.parse_args(argv)
     try:
-        from pipelines.commons.dw_client import get_pg_connection, test_pg_connection
-        test_pg_connection()
+        from pipelines.commons.dw_client import get_pg_connection
         return run(lake_from_env(args.lake), get_pg_connection, force_full=args.full_refresh,
                    allow_shrink=args.allow_shrink)
     except EmbedError as exc:

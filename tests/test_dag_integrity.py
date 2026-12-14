@@ -114,3 +114,75 @@ def test_container_paths_are_overridable_for_ci():
     from pipelines.observability import dag_helpers
 
     assert dag_helpers.DBT_PROJECT_DIR == f"{os.getenv('DATALABS_PIPELINES_DIR', '/opt/airflow/pipelines')}/dbt_projects"
+
+
+# what a script uses, read from its own imports (direct only: a thin wrapper may declare more than it shows)
+_USES = {
+    "pg": ("pipelines.commons.dw_client", "import psycopg2"),
+    "s3": ("pipelines.commons.s3_client", "lake_from_env"),
+}
+
+
+def _declared_requires(cmd: str) -> set:
+    import shlex
+
+    argv = shlex.split(cmd)
+    argv = argv[:argv.index("--")] if "--" in argv else argv
+    return set(argv[argv.index("--requires") + 1].split(",")) if "--requires" in argv else set()
+
+
+def test_every_runner_task_declares_the_services_its_script_uses(dagbag_and_warnings):
+    """A step that talks to Postgres or the object store gets the runner's preflight (exit 75 + cause, ADR 0001):
+    the DAG must declare it (`observed_script(..., requires=...)`). Checked here so a new step cannot forget it."""
+    import shlex
+
+    bag, _ = dagbag_and_warnings
+    pipelines_dir = Path(__file__).resolve().parents[1] / "pipelines"
+    checked, missing = 0, []
+    for dag in bag.dags.values():
+        for task in dag.tasks:
+            cmd = getattr(task, "bash_command", "") or ""
+            if "pipelines.observability.run" not in cmd or "--module" in cmd:
+                continue
+            target = shlex.split(cmd)[5]
+            script = pipelines_dir / target.split("/pipelines/", 1)[1]
+            source = script.read_text(encoding="utf-8")
+            needed = {svc for svc, marks in _USES.items() if any(m in source for m in marks)}
+            checked += 1
+            if not needed <= _declared_requires(cmd):
+                missing.append(f"{dag.dag_id}.{task.task_id}: uses {sorted(needed)}, declares "
+                               f"{sorted(_declared_requires(cmd))}")
+    assert checked >= 20, checked
+    assert not missing, missing
+
+
+def test_every_pipeline_dag_ends_in_the_audit_leaf(dagbag_and_warnings):
+    """ADR 0001: one `end` leaf (ALL_DONE) writes the audit trail and fails the run if any task failed. Without
+    it the run's colour depends on whichever task happens to be last (dag_nfe and dag_rag_lc214 missed it)."""
+    from airflow.sdk import TriggerRule  # type: ignore
+
+    single_task = {"dag_observability_health"}       # its only task is the signal: no leaf to add
+    bag, _ = dagbag_and_warnings
+    for dag in bag.dags.values():
+        if dag.dag_id in single_task:
+            continue
+        leaves = {t.task_id for t in dag.tasks if not t.downstream_list}
+        assert leaves == {"end"}, f"{dag.dag_id}: leaves {sorted(leaves)}"
+        assert dag.task_dict["end"].trigger_rule == TriggerRule.ALL_DONE, dag.dag_id
+
+
+def test_dag_nfe_transforms_kafka_batches_even_without_files(dagbag_and_warnings):
+    """ADR 0023: Kafka micro-batches are CARREGADO lotes too. The dbt ceiling comes from lotes_pendentes, which must
+    run when this run found no file (NONE_FAILED), and only a run that reserved a folder may archive it."""
+    from airflow.sdk import TriggerRule  # type: ignore
+
+    bag, _ = dagbag_and_warnings
+    dag = bag.dags["dag_nfe"]
+    t = dag.task_dict
+    assert t["lotes_pendentes"].trigger_rule == TriggerRule.NONE_FAILED
+    assert "ingerir_bronze" in t["lotes_pendentes"].upstream_task_ids
+    assert {"ingerir_bronze", "finalizar_lote"} <= t["arquivar_lote"].upstream_task_ids
+    assert t["arquivar_lote"].trigger_rule == TriggerRule.ALL_SUCCESS
+    assert t["aguardar_xml"].timeout <= 60                       # a run without files cannot hold the stream back
+    dbt_vars = [task for task in dag.tasks if task.task_id.startswith("dbt_nfe.")][0].vars
+    assert "task_ids='lotes_pendentes'" in str(dbt_vars)

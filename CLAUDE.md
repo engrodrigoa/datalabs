@@ -28,6 +28,7 @@ work there (the runbooks show the `docker compose exec -T airflow-scheduler ...`
 | AI | sentence-transformers on CPU torch, `intfloat/multilingual-e5-small` (384 dims, pinned to HF commit `614241f6`), Ollama `qwen2.5:3b` (`LC214_GEN_MODEL`, profile `ai`) |
 | Analytics app | Streamlit 1.66.1 (+ Altair), own venv `.venv-anp`, `apps/anp_dashboard` (ADR 0016) |
 | Observability | Loki 2.9.2 + Promtail 2.9.2 (EOL, ADR 0003), statsd-exporter → Prometheus v2.53.0, Grafana 12.0.0 |
+| Streaming | `apache/kafka:4.3.2` single-node KRaft (profile `streaming`) + `confluent-kafka` 2.15.1 (pinned by the Airflow constraints), ADR 0023 |
 
 Airflow deps are resolved against the official Airflow constraints; AI deps are installed with every
 existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
@@ -35,16 +36,18 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 ## Repository map
 
 - `airflow/dags/` — `dag_dbt_anp` (Mon 06:00, 3 h run deadline), `dag_rfb` (manual, params `ref_month`, `dev_mode`) → asset
-  `datalabs://landing/rfb` → `dag_rfb_dw_dbt`, `dag_nfe` (FileSensor, every 10 min), `dag_rag_lc214` (Mon 06:40,
+  `datalabs://landing/rfb` → `dag_rfb_dw_dbt`, `dag_nfe` (every 10 min: FileSensor 60 s for files, then every CARREGADO batch, file or Kafka, ADR 0023), `dag_rag_lc214` (Mon 06:40,
   LC 214 lc01→lc04a/lc04c + golden contract → lc05 gate → lc06 generation; asset `datalabs://silver/lc214`),
   `dag_rtc_ref` (daily 06:20 OR asset `datalabs://serving/lc214` emitted by `dag_rag_lc214.load_postgres`; official
   cClassTrib/NCM tables -> `ref_rtc` -> `link_lc214` (rtc03, ADR 0021) -> NF-e adherence, ADR 0019; `publish_rtc`
   emits `datalabs://gold/rtc` -> `dag_rtc_explain`, rtc04, ADR 0022; param `source_sha` = backfill of an older
   release, which does not publish),
   `dag_observability_health` (every 6 h), `dag_setup_infrastructure`
-- `pipelines/{anp,rfb,rag/lc214,rtc}/` — numbered scripts, one per task (`rag/lc214`: legislation RAG, ADR 0010;
-  `rtc`: Receita calculator reference tables, `flyway_replay.py` rebuilds its SQLite from the Flyway scripts, ADR 0019)
-- `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `s3_client`, `pg_copy`,
+- `pipelines/{anp,rfb,nfe,rag/lc214,rtc}/` — numbered scripts, one per task (`nfe`: orchestration only, the work is
+  SQL; `rag/lc214`: legislation RAG, ADR 0010; `rtc`: Receita calculator reference tables, `flyway_replay.py`
+  rebuilds its SQLite from the Flyway scripts, ADR 0019)
+- `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `dependencies`
+  (pg / s3 reachability, the runner's preflight), `s3_client`, `kafka_client` (topics, client configs), `pg_copy`,
   `ai/` (embeddings, context sync, `llm_usage`: shared by the LC 214 steps)
 - `pipelines/observability/` — runner, step tracker, `checks.py` + `checks.yml`, alerting, Airflow callbacks, `dag_helpers`
 - `pipelines/dbt_projects/` — staging (views, `stg`) → silver (tables) → gold (star schemas); tags `anp`, `rfb`, `nfe`, `rtc`
@@ -57,7 +60,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 - `docs/case-study/lc214-rag.md` — end-to-end study guide of the LC 214 RAG (pt-BR): why each step, metric, failure mode
 - `README.md` is written for a technical reviewer: short, one row per product. Detail lives in
   `docs/products/<product>.md` (three lanes each), `docs/observability.md` and the runbook; keep it that way
-- `docs/adr/` (0001–0022), `docs/runbook-rebuild.md` (start without make, rebuild, troubleshooting),
+- `docs/adr/` (0001–0023), `docs/runbook-rebuild.md` (start without make, rebuild, troubleshooting),
   `docs/nfe/README.md`, `tests/`
 
 ## Architecture decisions (summaries — read the ADR before contradicting one)
@@ -206,12 +209,28 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   / `pendente` rows, `RTC_EXPLAIN_MAX_MINUTES` (80) per run, golden cases first then grouped by anchors (shared
   prefix). Gate vs `explain_baseline.yml` (measured 2026-12-02: 94.5% explained, 0 numbers without source);
   10 golden cases with a human `review` (verdict + sha). Checks `rtc_explain_*`.
+- **0023 NF-e streaming (Kafka):** a second way into the NF-e, not a new product. `apache/kafka` KRaft single node
+  (profile `streaming`, volume `kafka_data`, auto-create off: `kafka_client.ensure_topics` owns `nfe.documento` (3
+  partitions, key = access key) and `nfe.documento.dlq`). Producer `gen_nfe.py --sink kafka` (acks=all, idempotent,
+  header `schema_version=1`, `--envelope-invalido-rate`). Consumer `pipelines/nfe/stream_consumer.py`, service
+  `nfe-stream-consumer` (not a DAG task): envelope contract at the edge -> `ctrl.fn_nfe_ingerir_mensagens` (the SAME
+  per-XML rule as files, `ctrl.fn_nfe_ingerir_xml`) with `arquivo = kafka:<topic>:p<NNN>:o<NNNNNNNNNNNN>` (zero-padded:
+  the silver's `arquivo desc` is offset order; unique: redelivery = `reentregue`) -> `ctrl.nfe_stream_batch` row ->
+  DB commit -> DLQ flush -> offset commit; any failure exits (let it crash, resume from the committed offset). The
+  batch is a `ctrl.nfe_lote` with `origem = 'kafka'`; `dag_nfe.lotes_pendentes` (NONE_FAILED, so also on runs with
+  no file) sets the dbt ceiling to the highest CARREGADO batch of either origin. No Spark (ADR 0002). Checks
+  `nfe_stream_*` (consumer health, landed = bronze, DLQ %, produce -> bronze latency); board *NF-e* row Streaming.
+  Not covered yet: NF-e events (cancellation), Schema Registry, CDC.
 
 ## Development rules
 
 **Pipelines**
 - Every script runs through the observability runner (`observed_script` / `observed_module` in `dag_helpers.py`).
-  Exit codes: `0` success, `99` skipped (no new data), anything else failed. Never return 0 when nothing loaded.
+  Exit codes: `0` success, `99` skipped (no new data), `75` a required service is down, anything else failed.
+  Never return 0 when nothing loaded.
+- Declare the services a step needs in the DAG (`requires=("pg", "s3")`); the runner checks them before the script
+  (`pipelines/commons/dependencies.py`). Scripts do not call `test_pg_connection()` / `test_s3_connection()`.
+  Optional layers (Ollama) are never a preflight: their steps skip (99) when the layer is not up.
 - Report volumes with `current_step().add(rows_in=..., rows_out=..., files_total=...)`; log with `log_event()`
   and a stable `event` name (`file_loaded`, `schema_drift_*`, `step_finished`…). `add()` sums counters and numeric
   metrics (`bytes_downloaded`), `set()` overwrites, `label()` keeps every distinct value (a step over several
@@ -232,9 +251,10 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
 
 **Data quality**
 - Cross-layer and time-based rules go in `pipelines/observability/checks.yml` (types: freshness, threshold,
-  reconciliation); model contracts go in dbt tests. Guardrails per check: `timeout_s`, `cost: heavy`
-  (full scans: run after their pipeline, not every 6 h), `suspended: "<reason>"` (temporary, shows in Grafana).
-  Current state: 37 checks, 0 suspended. Suspending a check needs a reason and a follow-up.
+  reconciliation, volume_anomaly — the last one for full-snapshot steps only); model contracts go in dbt tests.
+  Guardrails per check: `timeout_s`, `cost: heavy` (full scans: run after their pipeline, not every 6 h),
+  `suspended: "<reason>"` (temporary, shows in Grafana).
+  Current state: 51 checks, 0 suspended (`tests/test_checks.py` fails when this number drifts from checks.yml). Suspending a check needs a reason and a follow-up.
 
 **Database / Grafana**
 - DDL lives in `infra/postgres/init/sql/*.sql`, idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`); applied on an empty
@@ -256,6 +276,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   `prometheus_data`/`loki_data` by name, keep `hf_cache`, `ollama_data` and `./datasource` (RFB ZIPs ~21 min).
   Removing `pg_data` also drops the audit history Grafana trends on and the LC 214 serving tables and vectors.
 - Optional layers degrade explicitly: no AI image -> RAG DAG exits 99 and its checks are `skipped` (`requires: ai`).
+  Streaming is a compose profile (`streaming`): without it the NF-e arrives only as files, nothing else changes.
 - Images stay pinned (by digest when the publisher is not well established); `image-availability.yml` checks weekly
   that every pinned image still exists.
 

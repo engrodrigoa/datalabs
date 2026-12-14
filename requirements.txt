@@ -9,3 +9,4 @@ boto3
 python-dotenv
 beautifulsoup4
 pyyaml
+confluent-kafka          # NF-e streaming (ADR 0023); version from the Airflow constraints

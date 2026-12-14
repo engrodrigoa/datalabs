@@ -7,6 +7,8 @@ from datetime import timedelta
 
 from airflow.providers.standard.operators.bash import BashOperator  # type: ignore
 
+from pipelines.observability.run import runner_command
+
 # Container paths. Overridable only so the DAG integrity test (tests/test_dag_integrity.py) can parse the
 # DAGs outside the image; the compose stack never sets them.
 PIPELINES_DIR = os.getenv("DATALABS_PIPELINES_DIR", "/opt/airflow/pipelines")
@@ -57,22 +59,19 @@ def run_deadline(within: timedelta, objective: str):
     )
 
 
-def observed_script(task_id: str, pipeline: str, script: str, args: str = "", **kwargs) -> BashOperator:
+def observed_script(task_id: str, pipeline: str, script: str, args: str = "", requires=(), **kwargs) -> BashOperator:
     """Run `pipelines/<script>` through the observability runner (audit row + structured events).
 
     Exit code 99 from the script -> task SKIPPED (no new data); anything else != 0 -> FAILED.
+    `requires=("pg", "s3")`: the services the script needs, checked by the runner before it starts.
     """
-    cmd = f"python -u -m pipelines.observability.run {pipeline} {PIPELINES_DIR}/{script}"
-    if args:
-        cmd += f" -- {args}"
+    cmd = runner_command(pipeline, f"{PIPELINES_DIR}/{script}", requires=requires, args=args)
     kwargs.setdefault("execution_timeout", timedelta(minutes=30))
     return BashOperator(task_id=task_id, bash_command=cmd, append_env=True, **kwargs)
 
 
-def observed_module(task_id: str, pipeline: str, module: str, args: str = "", **kwargs) -> BashOperator:
-    cmd = f"python -u -m pipelines.observability.run {pipeline} {module} --module"
-    if args:
-        cmd += f" -- {args}"
+def observed_module(task_id: str, pipeline: str, module: str, args: str = "", requires=(), **kwargs) -> BashOperator:
+    cmd = runner_command(pipeline, module, module=True, requires=requires, args=args)
     kwargs.setdefault("execution_timeout", timedelta(minutes=15))
     return BashOperator(task_id=task_id, bash_command=cmd, append_env=True, **kwargs)
 
@@ -84,6 +83,7 @@ def health_checks(pipeline: str, fail_on: str = "error", skip_heavy: bool = Fals
         pipeline="obs",
         module="pipelines.observability.checks",
         args=f"--pipeline {pipeline} --fail-on {fail_on}" + (" --skip-heavy" if skip_heavy else ""),
+        requires=("pg",),
         **kwargs,
     )
 

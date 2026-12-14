@@ -23,7 +23,7 @@ data health checks, all in Grafana).
 |---|---|---|
 | ⛽ **ANP fuel prices** | a messy public source done right: late-arriving files, schema drift, an incremental star schema | [anp.md](docs/products/anp.md) |
 | 🏢 **RFB CNPJ registry** | volume on a single node: tens of millions of rows streamed from ZIPs with Polars, resumable, from a source that cannot be listed | [rfb.md](docs/products/rfb.md) |
-| 🧾 **NF-e tax reform DW** | the 2026 tax reform (IBS/CBS/IS) in SQL + dbt: batch control, SCD2, fiscal quality rules, quarantine | [nfe.md](docs/products/nfe.md) |
+| 🧾 **NF-e tax reform DW** | the 2026 tax reform (IBS/CBS/IS) in SQL + dbt: batch control, SCD2, fiscal quality rules, quarantine; arrives as files or as a Kafka stream, one bronze rule for both | [nfe.md](docs/products/nfe.md) |
 | 📋 **RTC official tables** | a regulation as a versioned source: the Receita's cClassTrib/NCM tables loaded by commit, and every NF-e item checked against them | [rtc.md](docs/products/rtc.md) |
 | ⚖️ **RAG over the LC 214** | AI data engineering: the tax reform law as a governed source, a deterministic citation router, gated answers served online and in batch | [lc214-rag.md](docs/products/lc214-rag.md) |
 
@@ -87,7 +87,7 @@ flowchart LR
   subgraph Sources
     ANP[gov.br/anp<br/>weekly + monthly CSV]
     RFB[Receita Federal<br/>WebDAV ZIPs]
-    NFE[NF-e XML<br/>simulated issuer → inbox]
+    NFE[NF-e XML<br/>simulated issuer → inbox or Kafka]
     RTC[Receita tax calculator<br/>Flyway scripts, by sha]
     LAW[LC 214/2025<br/>PDF, versioned by sha256]
   end
@@ -109,6 +109,7 @@ flowchart LR
   ANP --> RUN --> PG
   RFB --> RUN --> MINIO --> PG
   NFE -- FileSensor · batch · pg_read_file --> PG
+  NFE -- Kafka · consumer · offsets after the commit --> PG
   RTC -- SQLite replay · contract --> RUN
   PG --> DBT --> PG
   LAW --> RUN --> MINIO -- provisions · chunks --> EMB[embeddings<br/>e5-small, incremental] --> VEC --> RAG[citation router<br/>+ gates + Ollama]
@@ -135,7 +136,7 @@ flowchart LR
 | **Logs**: one readable line + a JSON tail per event, with `dag_id/run_id/task_id` | Loki | *what happened, exactly?* |
 | **Metrics**: Airflow StatsD | Prometheus | *is the platform healthy?* |
 | **Step facts**: every script runs through one wrapper that records status, duration, rows and files | `audit.pipeline_step_runs` | *how much moved, and is it normal?* (baseline = median of the last 10 runs) |
-| **Data health**: dbt tests + Elementary at build time, 37 checks on a schedule | `elementary.*`, `audit.data_quality_checks` | *is the data fresh, complete and consistent between layers?* |
+| **Data health**: dbt tests + Elementary at build time, 51 checks on a schedule | `elementary.*`, `audit.data_quality_checks` | *is the data fresh, complete and consistent between layers?* |
 
 * **Zero-touch instrumentation:** scripts do not change to be observed; exit codes keep their meaning (`0` success,
   `99` skipped: no new data, anything else failed).
@@ -184,7 +185,7 @@ they need). Then run any product, in any order:
 |---|---|---|
 | ANP | `make demo` (real data) or `make demo-offline` | *ANP (combustíveis)* |
 | RFB | trigger `dag_rfb` ([commands](docs/products/rfb.md#run-it)) | *Pipeline Health* |
-| NF-e | `make nfe-quickstart` | *NF-e (IBS/CBS)* |
+| NF-e | `make nfe-quickstart` (files) · `make up-streaming` + `make nfe-kafka` (Kafka) | *NF-e (IBS/CBS)* |
 | RTC | `make rtc-ref` (after the NF-e) | *RTC (tabelas oficiais)* |
 | RAG LC 214 | `make up-ai`, then trigger `dag_rag_lc214` ([commands](docs/products/lc214-rag.md#run-it)) | *RAG LC 214* |
 
@@ -209,7 +210,7 @@ was deleted from Docker Hub).
 
 ## Engineering decisions
 
-22 ADRs in [docs/adr](docs/adr). The ones that shape the platform:
+23 ADRs in [docs/adr](docs/adr). The ones that shape the platform:
 [observability](docs/adr/0001-observability-architecture.md) ·
 [Polars on a single node](docs/adr/0002-polars-single-node.md) ·
 [volumes, not bind mounts](docs/adr/0008-stateful-services-in-docker-volumes.md) ·

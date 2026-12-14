@@ -493,7 +493,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT lote_id, nome_lote, saude, qtd_arquivos AS arquivos, qtd_carregados AS carregados, qtd_rejeitados AS rejeitados, qtd_reenvios AS reenvios, ROUND(seg_ingestao::numeric, 1) AS ingestao_s, ROUND(seg_transformacao::numeric, 1) AS dbt_s, recebido_em, mensagem FROM obs.v_nfe_lote ORDER BY lote_id DESC LIMIT 30"
+          "rawSql": "SELECT lote_id, origem, nome_lote, saude, qtd_arquivos AS arquivos, qtd_carregados AS carregados, qtd_rejeitados AS rejeitados, qtd_reenvios AS reenvios, ROUND(seg_ingestao::numeric, 1) AS ingestao_s, ROUND(seg_transformacao::numeric, 1) AS dbt_s, recebido_em, mensagem FROM obs.v_nfe_lote ORDER BY lote_id DESC LIMIT 30"
         }
       ],
       "fieldConfig": {
@@ -699,11 +699,660 @@
     {
       "id": 10,
       "type": "row",
-      "title": "Qualidade de dados — testes dbt (Elementary) e quarentena (dq_nfe)",
+      "title": "Streaming — Kafka → bronze (ADR 0023 · obs.v_nfe_stream_*)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 14,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Consumers com problema",
+      "description": "Falhou (reinicia sozinho), sem heartbeat há 2 min, ou parado com mensagens no tópico.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COUNT(*) FROM obs.v_nfe_stream_consumer WHERE saude IN ('falhou', 'sem_heartbeat', 'parado_com_lag')"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Lag atual",
+      "description": "Mensagens no tópico que o grupo ainda não commitou.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(lag), 0) FROM obs.v_nfe_stream_consumer WHERE status = 'consumindo'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 12,
+      "gridPos": {
+        "x": 5,
+        "y": 15,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Mensagens consumidas",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(mensagens), 0) FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 10,
+        "y": 15,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Para a DLQ",
+      "description": "Envelope inválido (sem chave, schema desconhecido) + XML inválido: tópico nfe.documento.dlq.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(SUM(dlq), 0) FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 15,
+        "y": 15,
+        "w": 5,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Latência p95 produção → bronze",
+      "description": "Do timestamp da mensagem ao commit na bronze (o gold anda no ritmo do dag_nfe).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY latencia_max_ms) / 1000.0 FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "id": 15,
+      "gridPos": {
+        "x": 20,
+        "y": 15,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "table",
+      "title": "Consumers",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT consumer, saude, lag, ROUND(seg_sem_heartbeat::numeric) AS seg_sem_heartbeat, heartbeat_em, iniciado_em, mensagem FROM obs.v_nfe_stream_consumer ORDER BY heartbeat_em DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true,
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "saude"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "consumindo": {
+                        "text": "▶ consumindo",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "parado": {
+                        "text": "■ parado",
+                        "color": "text",
+                        "index": 1
+                      },
+                      "parado_com_lag": {
+                        "text": "⏸ parado com lag",
+                        "color": "yellow",
+                        "index": 2
+                      },
+                      "sem_heartbeat": {
+                        "text": "✖ sem heartbeat",
+                        "color": "orange",
+                        "index": 3
+                      },
+                      "falhou": {
+                        "text": "✖ falhou",
+                        "color": "red",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "fields": ""
+        }
+      },
+      "id": 16,
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 10,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Mensagens por micro-lote",
+      "description": "reentregues: a mesma mensagem de novo (crash entre o commit no banco e o do offset), nunca duplicada.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT registrado_em AS time, carregadas, reentregues, dlq FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em) ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 70,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "axisPlacement": "auto",
+            "gradientMode": "none",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "noValue": "no data yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dlq"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reentregues"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 17,
+      "gridPos": {
+        "x": 10,
+        "y": 19,
+        "w": 7,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Lag e latência",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dw"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT registrado_em AS time, lag, latencia_max_ms / 1000.0 AS latencia_max_s FROM obs.v_nfe_stream_batch WHERE $__timeFilter(registrado_em) ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "pointSize": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "axisPlacement": "auto",
+            "gradientMode": "none",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "noValue": "no data yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 18,
+      "gridPos": {
+        "x": 17,
+        "y": 19,
+        "w": 7,
+        "h": 8
+      }
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Qualidade de dados — testes dbt (Elementary) e quarentena (dq_nfe)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 27,
         "w": 24,
         "h": 1
       },
@@ -770,10 +1419,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 11,
+      "id": 20,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -839,10 +1488,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 12,
+      "id": 21,
       "gridPos": {
         "x": 6,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -908,10 +1557,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 13,
+      "id": 22,
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -973,10 +1622,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 14,
+      "id": 23,
       "gridPos": {
         "x": 18,
-        "y": 15,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -1106,10 +1755,10 @@
           "fields": ""
         }
       },
-      "id": 15,
+      "id": 24,
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 32,
         "w": 14,
         "h": 8
       }
@@ -1169,22 +1818,22 @@
           "fields": ""
         }
       },
-      "id": 16,
+      "id": 25,
       "gridPos": {
         "x": 14,
-        "y": 19,
+        "y": 32,
         "w": 10,
         "h": 8
       }
     },
     {
-      "id": 17,
+      "id": 26,
       "type": "row",
       "title": "Desempenho fiscal — gold (IBS/CBS, ano-teste 2026)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 40,
         "w": 24,
         "h": 1
       },
@@ -1247,10 +1896,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 18,
+      "id": 27,
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 41,
         "w": 5,
         "h": 4
       }
@@ -1312,10 +1961,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 19,
+      "id": 28,
       "gridPos": {
         "x": 5,
-        "y": 28,
+        "y": 41,
         "w": 5,
         "h": 4
       }
@@ -1377,10 +2026,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 20,
+      "id": 29,
       "gridPos": {
         "x": 10,
-        "y": 28,
+        "y": 41,
         "w": 5,
         "h": 4
       }
@@ -1443,10 +2092,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 21,
+      "id": 30,
       "gridPos": {
         "x": 15,
-        "y": 28,
+        "y": 41,
         "w": 5,
         "h": 4
       }
@@ -1508,10 +2157,10 @@
         "wideLayout": true,
         "showPercentChange": false
       },
-      "id": 22,
+      "id": 31,
       "gridPos": {
         "x": 20,
-        "y": 28,
+        "y": 41,
         "w": 4,
         "h": 4
       }
@@ -1585,10 +2234,10 @@
           "sort": "desc"
         }
       },
-      "id": 23,
+      "id": 32,
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 45,
         "w": 24,
         "h": 8
       }
@@ -1648,10 +2297,10 @@
           "fields": ""
         }
       },
-      "id": 24,
+      "id": 33,
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 53,
         "w": 12,
         "h": 8
       }
@@ -1711,10 +2360,10 @@
           "fields": ""
         }
       },
-      "id": 25,
+      "id": 34,
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 53,
         "w": 12,
         "h": 8
       }

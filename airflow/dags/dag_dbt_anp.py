@@ -68,13 +68,13 @@ with DAG(
     )
 
     # ---------------------------------------------------------------- landing
-    scrap_semanal = observed_script("scrap_semanal", "anp", "anp/anp_01_anp_week_file_scrap.py",
+    scrap_semanal = observed_script("scrap_semanal", "anp", "anp/anp_01_anp_week_file_scrap.py", requires="pg",
                                     execution_timeout=timedelta(minutes=10))
-    landing_semanal = observed_script("landing_semanal", "anp", "anp/anp_03_anp_landing_semanal.py",
+    landing_semanal = observed_script("landing_semanal", "anp", "anp/anp_03_anp_landing_semanal.py", requires="pg",
                                       execution_timeout=timedelta(minutes=15))
-    scrap_mensal = observed_script("scrap_mensal", "anp", "anp/anp_02_anp_month_file_scrap.py",
+    scrap_mensal = observed_script("scrap_mensal", "anp", "anp/anp_02_anp_month_file_scrap.py", requires="pg",
                                    execution_timeout=timedelta(minutes=30))
-    landing_mensal = observed_script("landing_mensal", "anp", "anp/anp_04_anp_landing_mensal.py",
+    landing_mensal = observed_script("landing_mensal", "anp", "anp/anp_04_anp_landing_mensal.py", requires="pg",
                                      execution_timeout=timedelta(minutes=30))
 
     join_landing = EmptyOperator(task_id="join_landing", trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS)
@@ -102,7 +102,7 @@ with DAG(
                                     trigger_rule=TriggerRule.ALL_DONE)
     elementary_html = elementary_report("elementary_report", "anp", trigger_rule=TriggerRule.ALL_DONE)
     archive_artifacts = observed_module("archive_artifacts", "obs", "pipelines.observability.archive_dbt_artifacts",
-                                        args="--pipeline anp", trigger_rule=TriggerRule.ALL_DONE)
+                                        args="--pipeline anp", requires="s3", trigger_rule=TriggerRule.ALL_DONE)
     data_health = health_checks("anp", trigger_rule=TriggerRule.ALL_DONE)
 
     end = PythonOperator(task_id="end", python_callable=consolidate_dag_audit_logs, trigger_rule=TriggerRule.ALL_DONE)

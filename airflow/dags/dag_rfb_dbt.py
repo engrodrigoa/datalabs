@@ -56,7 +56,7 @@ with DAG(
     elementary_models = dbt_command("elementary_models", "run --select elementary", trigger_rule=TriggerRule.ALL_DONE)
     elementary_html = elementary_report("elementary_report", "rfb", trigger_rule=TriggerRule.ALL_DONE)
     archive_artifacts = observed_module("archive_artifacts", "obs", "pipelines.observability.archive_dbt_artifacts",
-                                        args="--pipeline rfb", trigger_rule=TriggerRule.ALL_DONE)
+                                        args="--pipeline rfb", requires="s3", trigger_rule=TriggerRule.ALL_DONE)
     data_health = health_checks("rfb", trigger_rule=TriggerRule.ALL_DONE)
     end = PythonOperator(task_id="end", python_callable=consolidate_dag_audit_logs, trigger_rule=TriggerRule.ALL_DONE)
 

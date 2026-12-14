@@ -6,6 +6,8 @@ that run on a schedule, independently of whether a pipeline ran at all:
   * freshness       -> "is the data still arriving?"  (hours since a timestamp/date)
   * threshold       -> "is a number inside its band?"  (row counts, % suspicious rows, bad prices)
   * reconciliation  -> "did rows get lost between layers?" (bronze -> silver -> gold)
+  * volume_anomaly  -> "is this load's volume normal for this step?" (rows_out of the last successful run vs the
+                       median of the runs before it, obs.v_step_volume_baseline): for full-snapshot steps only
 
     python -m pipelines.observability.checks --pipeline anp [--config path] [--fail-on error|warn|never]
 
@@ -117,12 +119,49 @@ def evaluate_reconciliation(check: dict, left, right) -> tuple[str, float | None
     return "pass", diff_pct, expected, msg
 
 
+def evaluate_volume_anomaly(check: dict, row) -> tuple[str, float | None, str, str]:
+    """`row` = (last_rows_out, median_rows_out, deviation_pct, history_runs) of obs.v_step_volume_baseline, or None.
+
+    Judges only once the median rests on `min_history` earlier runs (default 5): before that the result is
+    `skipped` with how far the baseline is, never a pass or a fail on two data points."""
+    max_dev, min_hist = float(check["max_deviation_pct"]), int(check.get("min_history", 5))
+    step = f"{check.get('step_pipeline') or check['pipeline']}.{check['step']}"
+    expected = f"|deviation| <= {max_dev:g}% vs median of >= {min_hist} runs"
+    if row is None:
+        return "skipped", None, expected, f"{step}: no successful run with rows_out recorded yet"
+    last, median, deviation, history = row[:4]
+    history = int(history or 0)
+    if history < min_hist:
+        return "skipped", None, expected, f"{step}: baseline has {history} of the {min_hist} earlier runs it needs"
+    last = float(last)
+    if not median:                                      # every earlier run loaded 0 rows
+        if last == 0:
+            return "pass", 0.0, expected, f"{step}: 0 rows, like the last {history} runs"
+        return _fail_status(check["severity"]), None, expected, \
+            f"{step}: {last:,.0f} rows after {history} runs that loaded none"
+    deviation = float(deviation)
+    msg = f"{step}: {last:,.0f} rows vs median {float(median):,.0f} of the last {history} runs ({deviation:+g}%)"
+    if abs(deviation) > max_dev:
+        return _fail_status(check["severity"]), deviation, expected, msg
+    return "pass", deviation, expected, msg
+
+
+VOLUME_BASELINE_SQL = """SELECT last_rows_out, median_rows_out, deviation_pct, history_runs
+                           FROM obs.v_step_volume_baseline WHERE pipeline = %s AND step = %s"""
+
+
 # --------------------------------------------------------------------------- execution
 def _scalar(conn, sql: str):
     with conn.cursor() as cur:
         cur.execute(sql)
         row = cur.fetchone()
     return row[0] if row else None
+
+
+def _row(conn, sql: str, params: tuple):
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchone()
 
 
 def _apply_timeouts(conn, check: dict) -> None:
@@ -140,6 +179,10 @@ def _evaluate(conn, check: dict) -> tuple[str, float | None, str | None, str]:
         return evaluate_threshold(check, _scalar(conn, check["query"]))
     if check["type"] == "reconciliation":
         return evaluate_reconciliation(check, _scalar(conn, check["query"]), _scalar(conn, check["compare_query"]))
+    if check["type"] == "volume_anomaly":
+        # the step comes from the YAML (trusted config) but goes in as bind parameters anyway: no SQL in the check
+        row = _row(conn, VOLUME_BASELINE_SQL, (check.get("step_pipeline") or check["pipeline"], check["step"]))
+        return evaluate_volume_anomaly(check, row)
     return "error", None, None, f"unknown check type {check['type']}"
 
 
