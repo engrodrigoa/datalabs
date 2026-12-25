@@ -9,7 +9,7 @@ that cannot be listed.
 |---|---|
 | **Data** | WebDAV ZIPs (a fixed contract of 37 files per month) → bronze parquet (S3) → silver parquet (typed, audited) → DW landing (`COPY`) → dbt gold (`ft_receita_federal` + dimensions) |
 | **Observability** | one step per entity and file with bytes, rows and the failure cause by name (link rotated, month not published, file missing); landing emits the asset `datalabs://landing/rfb`, which triggers the dbt DAG |
-| **Quality** | 4 health checks (reference freshness, shifted-column rows %, duplicated keys, landing → gold reconciliation), the heavy ones run after the load, not every 6 h; dbt tests on the gold |
+| **Quality** | 8 health checks (reference freshness, shifted-column rows %, duplicated keys, landing → gold reconciliation, volume vs history per entity), the heavy ones run after the load, not every 6 h; unique indexes on every gold key and a dbt test that the address dimension joins the fact |
 
 ## Design points
 
@@ -19,6 +19,8 @@ that cannot be listed.
   (extracting a 2.2 GB ZIP to the bind mount ran at ~3 MB/s before reading a single row).
 * **Resumable bronze:** a file counts as done only when its parquet exists in S3, uploaded after the whole file was
   read. A re-run continues from the first missing file.
+* **The gold is the latest month:** the landing keeps every reference month it loaded, the staging views read only the
+  most recent one (macro `rfb_mes_atual`). Surrogate keys are built once, in the staging; the gold only selects them.
 * **Download driven by a file contract** ([ADR 0009](../adr/0009-rfb-source-contract.md)): the source stopped
   listing its folders and answers intermittently under bursts, so the step fetches the files every month must have,
   with retries and backoff, and accepts a local file only if it is a readable ZIP of the announced size.
