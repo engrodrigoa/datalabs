@@ -3,6 +3,7 @@ pytest>=8
 ruff>=0.17          # AIR3 rules (Airflow 3 migration lint, ADR 0017)
 pyyaml
 polars>=1.20,<2
+pyarrow>=14
 psycopg2-binary
 sqlalchemy>=2
 python-dotenv

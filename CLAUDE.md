@@ -48,6 +48,7 @@ existing package frozen as a constraint. Keep it that way (see `Dockerfile`).
   rebuilds its SQLite from the Flyway scripts, ADR 0019)
 - `pipelines/commons/` — `env_loader` (single config source), `logger` (structured events), `dependencies`
   (pg / s3 reachability, the runner's preflight), `s3_client`, `kafka_client` (topics, client configs), `pg_copy`,
+  `silver_rfb` / `dw_landing_rfb` (the bronze -> silver and silver -> DW flows; the `rfb03-11` scripts only declare contracts),
   `ai/` (embeddings, context sync, `llm_usage`: shared by the LC 214 steps)
 - `pipelines/observability/` — runner, step tracker, `checks.py` + `checks.yml`, alerting, Airflow callbacks, `dag_helpers`
 - `pipelines/dbt_projects/` — staging (views, `stg`) → silver (tables) → gold (star schemas); tags `anp`, `rfb`, `nfe`, `rtc`

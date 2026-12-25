@@ -19,6 +19,8 @@ that cannot be listed.
   (extracting a 2.2 GB ZIP to the bind mount ran at ~3 MB/s before reading a single row).
 * **Resumable bronze:** a file counts as done only when its parquet exists in S3, uploaded after the whole file was
   read. A re-run continues from the first missing file.
+* **One flow, one contract per entity:** `rfb03`-`rfb06` declare columns, types and cleaning rules; listing, download with a
+  size check, batches, schema validation and upload live once in `pipelines/commons/silver_rfb.py`.
 * **The gold is the latest month:** the landing keeps every reference month it loaded, the staging views read only the
   most recent one (macro `rfb_mes_atual`). Surrogate keys are built once, in the staging; the gold only selects them.
 * **Download driven by a file contract** ([ADR 0009](../adr/0009-rfb-source-contract.md)): the source stopped
