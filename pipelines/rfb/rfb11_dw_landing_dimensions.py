@@ -4,9 +4,6 @@ from warnings import filterwarnings
 
 filterwarnings("ignore")
 
-os.environ["POLARS_MAX_THREADS"] = "2"
-os.environ["RAYON_NUM_THREADS"] = "2"
-
 
 #=============================================================================================================
 #===================================

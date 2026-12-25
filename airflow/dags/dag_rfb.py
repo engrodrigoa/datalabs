@@ -26,6 +26,8 @@ LANDING_RFB = Asset("datalabs://landing/rfb")
 RFB_ENV = {
     "RFB_REF_MONTH": "{{ params.ref_month }}",
     "DEV_MODE": "{{ params.dev_mode }}",
+    # Polars sizes its thread pool when it is imported: the limit only works from the environment of the process
+    "POLARS_MAX_THREADS": "2",
 }
 HEAVY = timedelta(hours=4)
 
