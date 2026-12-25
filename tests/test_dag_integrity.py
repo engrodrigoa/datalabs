@@ -184,5 +184,6 @@ def test_dag_nfe_transforms_kafka_batches_even_without_files(dagbag_and_warnings
     assert {"ingerir_bronze", "finalizar_lote"} <= t["arquivar_lote"].upstream_task_ids
     assert t["arquivar_lote"].trigger_rule == TriggerRule.ALL_SUCCESS
     assert t["aguardar_xml"].timeout <= 60                       # a run without files cannot hold the stream back
-    dbt_vars = [task for task in dag.tasks if task.task_id.startswith("dbt_nfe.")][0].vars
-    assert "task_ids='lotes_pendentes'" in str(dbt_vars)
+    # every task that runs dbt gets the ceiling; Cosmos renders ephemeral models as EmptyOperator, which has no vars
+    dbt_tasks = [task for task in dag.tasks if task.task_id.startswith("dbt_nfe.") and hasattr(task, "vars")]
+    assert dbt_tasks and all("task_ids='lotes_pendentes'" in str(task.vars) for task in dbt_tasks)
