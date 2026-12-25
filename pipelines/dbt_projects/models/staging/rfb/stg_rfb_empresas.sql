@@ -5,7 +5,8 @@
 
 WITH source AS (
     SELECT * FROM {{ source('rfb', 'empresas') }}
-    WHERE cnpj_basico IS NOT NULL
+    WHERE {{ rfb_mes_atual('empresas') }}
+      AND cnpj_basico IS NOT NULL
 ),
 
 hashed AS (

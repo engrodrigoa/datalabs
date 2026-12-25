@@ -5,6 +5,7 @@
 
 WITH source AS (
     SELECT * FROM {{ source('rfb', 'dominio_municipio') }}
+    WHERE {{ rfb_mes_atual('dominio_municipio') }}
 )
 
 SELECT

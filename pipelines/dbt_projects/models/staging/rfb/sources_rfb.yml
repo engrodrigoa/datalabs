@@ -3,13 +3,11 @@ version: 2
 sources:
   - name: rfb
     schema: landing_rfb
+    description: >
+      One partition per reference month (referencia_mes). The staging reads the latest one (macro rfb_mes_atual).
+      Duplicated keys: health check rfb_empresas_duplicated_keys and the unique indexes of the gold.
     tables:
       - name: empresas
-        columns:
-          - name: cnpj_basico
-            tests:
-              - not_null
-              - unique
       - name: estabelecimentos
       - name: socios
       - name: simples

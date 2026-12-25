@@ -5,7 +5,8 @@
 
 WITH source AS (
     SELECT * FROM {{ source('rfb', 'simples') }}
-    WHERE cnpj_basico IS NOT NULL
+    WHERE {{ rfb_mes_atual('simples') }}
+      AND cnpj_basico IS NOT NULL
 ),
 
 hashed AS (
